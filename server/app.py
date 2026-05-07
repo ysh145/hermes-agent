@@ -3,16 +3,30 @@ from __future__ import annotations
 from fastapi import Depends, FastAPI
 
 from server.auth import TokenAuthenticator, authorization_header
+from server.chat_api import chat_router
 from server.repositories import PlatformRepository
+
+
+class EmptyAgentRunner:
+    def run(self, tenant, message: str, session_id: str | None):
+        yield {"event": "error", "data": {"message": "agent runner is not configured"}}
 
 
 def create_app(
     *,
     repository: PlatformRepository,
     token_map: dict[str, str] | None = None,
+    agent_runner=None,
 ) -> FastAPI:
     app = FastAPI(title="Hermes SaaS")
     authenticator = TokenAuthenticator(token_map or {})
+    app.include_router(
+        chat_router(
+            repository=repository,
+            authenticator=authenticator,
+            agent_runner=agent_runner or EmptyAgentRunner(),
+        )
+    )
 
     @app.get("/health")
     def health() -> dict[str, str]:
