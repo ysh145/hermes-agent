@@ -31,6 +31,9 @@ class LocalProfileExecutor:
             (workspace_root / name).mkdir(parents=True, exist_ok=True)
         hermes_home.chmod(0o700)
         (hermes_home / "home").chmod(0o700)
+        workspace_root.chmod(0o700)
+        for name in _WORKSPACE_DIRS:
+            (workspace_root / name).chmod(0o700)
 
         config_path = hermes_home / "config.yaml"
         if not config_path.exists():

@@ -91,3 +91,8 @@ def test_executor_sets_owner_only_profile_permissions(tmp_path):
     assert stat.S_IMODE(runtime.hermes_home.stat().st_mode) == 0o700
     assert stat.S_IMODE((runtime.hermes_home / "home").stat().st_mode) == 0o700
     assert stat.S_IMODE((runtime.hermes_home / "config.yaml").stat().st_mode) == 0o600
+    assert stat.S_IMODE(runtime.workspace_root.stat().st_mode) == 0o700
+    assert stat.S_IMODE((runtime.workspace_root / "uploads").stat().st_mode) == 0o700
+    assert stat.S_IMODE((runtime.workspace_root / "generated").stat().st_mode) == 0o700
+    assert stat.S_IMODE((runtime.workspace_root / "deepparser").stat().st_mode) == 0o700
+    assert stat.S_IMODE((runtime.workspace_root / "temp").stat().st_mode) == 0o700
