@@ -29,3 +29,5 @@ def test_executor_keeps_workspaces_separate(tmp_path):
     assert first.hermes_home != second.hermes_home
     assert first.workspace_root != second.workspace_root
     assert first.env["HERMES_HOME"] != second.env["HERMES_HOME"]
+    assert first.env["TERMINAL_CWD"] != second.env["TERMINAL_CWD"]
+    assert first.env["HOME"] != second.env["HOME"]
