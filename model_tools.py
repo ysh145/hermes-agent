@@ -685,6 +685,8 @@ def handle_function_call(
     user_task: Optional[str] = None,
     enabled_tools: Optional[List[str]] = None,
     skip_pre_tool_call_hook: bool = False,
+    tenant_context: Optional[Any] = None,
+    tool_policy: Optional[Any] = None,
 ) -> str:
     """
     Main function call dispatcher that routes calls to the tool registry.
@@ -708,6 +710,12 @@ def handle_function_call(
     try:
         if function_name in _AGENT_LOOP_TOOLS:
             return json.dumps({"error": f"{function_name} must be handled by the agent loop"})
+
+        if tenant_context is not None and tool_policy is not None:
+            try:
+                tool_policy.require_allowed(function_name, tenant_context)
+            except PermissionError as exc:
+                return json.dumps({"error": str(exc)}, ensure_ascii=False)
 
         # Check plugin hooks for a block directive (unless caller already
         # checked — e.g. run_agent._invoke_tool passes skip=True to

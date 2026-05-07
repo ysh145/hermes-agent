@@ -112,6 +112,22 @@ class TestHandleFunctionCall:
         # pre_tool_call does NOT get duration_ms (nothing has run yet).
         assert "duration_ms" not in kwargs_by_hook["pre_tool_call"]
 
+    def test_handle_function_call_respects_tool_policy(self):
+        from server.tenant_context import TenantContext, TenantRole
+        from server.tool_policy import ToolPolicy
+
+        tenant = TenantContext("org_1", "workspace_1", "user_1", TenantRole.MEMBER)
+        policy = ToolPolicy(allowed_tools={"allowed_tool"})
+
+        result = handle_function_call(
+            "blocked_tool",
+            {},
+            tenant_context=tenant,
+            tool_policy=policy,
+        )
+
+        assert json.loads(result)["error"] == "tool is not enabled for workspace: blocked_tool"
+
 
 # =========================================================================
 # Agent loop tools
