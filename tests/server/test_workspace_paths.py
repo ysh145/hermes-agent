@@ -46,3 +46,17 @@ def test_resolver_creates_parent_for_write(tmp_path):
 
     assert path.parent == root / "generated"
     assert path.parent.exists()
+
+
+def test_resolver_write_does_not_create_parent_through_symlink_escape(tmp_path):
+    root = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (root / "link").symlink_to(outside, target_is_directory=True)
+    resolver = WorkspacePathResolver(root)
+
+    with pytest.raises(ValueError, match="outside workspace"):
+        resolver.resolve_for_write("link/newdir/file.txt")
+
+    assert not (outside / "newdir").exists()
