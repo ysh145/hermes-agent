@@ -15,7 +15,9 @@ class TenantRole(StrEnum):
 
 
 def normalize_id(value: str, *, field: str) -> str:
-    normalized = str(value or "").strip()
+    if not isinstance(value, str):
+        raise ValueError(f"invalid {field}: {value!r}")
+    normalized = value.strip()
     if not _SAFE_ID_RE.fullmatch(normalized):
         raise ValueError(f"invalid {field}: {value!r}")
     return normalized
