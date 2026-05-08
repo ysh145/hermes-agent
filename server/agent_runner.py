@@ -5,8 +5,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable, Iterator
 
+from plugins.deepparser.tools import DeepParserToolContext
 from server.runtime_pool import AgentRuntimePool
 from server.tenant_context import TenantContext
+from server.tool_context import deepparser_context
 
 
 def _default_agent_factory(**kwargs):
@@ -32,6 +34,7 @@ def _patched_environ(env: dict[str, str]) -> Iterator[None]:
 @dataclass(slots=True)
 class HermesAgentRunner:
     runtime_pool: AgentRuntimePool
+    repository: object | None = None
     agent_factory: Callable[..., object] = _default_agent_factory
     model: str = ""
     enabled_toolsets: list[str] | None = None
@@ -41,19 +44,28 @@ class HermesAgentRunner:
         pooled = self.runtime_pool.get(tenant)
         with pooled.semaphore:
             runtime = pooled.runtime
+            dp_context = None
+            if self.repository is not None:
+                dp_context = DeepParserToolContext(
+                    tenant=tenant,
+                    paths=runtime.paths,
+                    repository=self.repository,
+                    env=runtime.env,
+                )
             with _patched_environ(runtime.env):
-                agent = self.agent_factory(
-                    model=self.model,
-                    enabled_toolsets=self.enabled_toolsets,
-                    disabled_toolsets=self.disabled_toolsets,
-                    platform="saas",
-                    session_id=session_id,
-                    skip_memory=True,
-                )
-                result = agent.run_conversation(
-                    user_message=message,
-                    conversation_history=None,
-                )
+                with _optional_deepparser_context(dp_context):
+                    agent = self.agent_factory(
+                        model=self.model,
+                        enabled_toolsets=self.enabled_toolsets,
+                        disabled_toolsets=self.disabled_toolsets,
+                        platform="saas",
+                        session_id=session_id,
+                        skip_memory=True,
+                    )
+                    result = agent.run_conversation(
+                        user_message=message,
+                        conversation_history=None,
+                    )
         text = self._extract_final_response(result)
         yield {"event": "message.delta", "data": {"text": text}}
         yield {"event": "message.complete", "data": {"text": text}}
@@ -64,3 +76,12 @@ class HermesAgentRunner:
             value = result.get("final_response")
             return "" if value is None else str(value)
         return "" if result is None else str(result)
+
+
+@contextmanager
+def _optional_deepparser_context(ctx: object | None) -> Iterator[None]:
+    if ctx is None:
+        yield
+    else:
+        with deepparser_context(ctx):
+            yield

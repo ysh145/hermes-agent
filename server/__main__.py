@@ -57,7 +57,7 @@ def build_app(
     repo.apply_schema()
     _seed_default_data(repo, user_id=user_id, org_id=org_id, workspace_ids=workspace_ids)
     pool = AgentRuntimePool(LocalProfileExecutor(tenant_base_dir))
-    runner = EchoRunner() if use_echo_runner else HermesAgentRunner(runtime_pool=pool)
+    runner = EchoRunner() if use_echo_runner else HermesAgentRunner(runtime_pool=pool, repository=repo)
     app = create_app(
         repository=repo,
         token_map={token: user_id},

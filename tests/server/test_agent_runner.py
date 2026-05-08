@@ -4,6 +4,7 @@ from server.agent_runner import HermesAgentRunner
 from server.executors.local_profile import LocalProfileExecutor
 from server.runtime_pool import AgentRuntimePool
 from server.tenant_context import TenantContext, TenantRole
+from server.tool_context import get_deepparser_context
 
 
 class FakeAgent:
@@ -67,3 +68,33 @@ def test_hermes_agent_runner_accepts_string_agent_response(tmp_path):
         {"event": "message.delta", "data": {"text": "plain response"}},
         {"event": "message.complete", "data": {"text": "plain response"}},
     ]
+
+
+def test_hermes_agent_runner_sets_deepparser_context_when_repository_is_available(tmp_path):
+    seen = {}
+
+    class ContextAgent:
+        def __init__(self, **kwargs):
+            pass
+
+        def run_conversation(self, user_message: str, conversation_history=None):
+            ctx = get_deepparser_context()
+            seen["tenant"] = ctx.tenant
+            seen["repository"] = ctx.repository
+            seen["workspace_root"] = ctx.paths.root
+            return "ok"
+
+    repository = object()
+    pool = AgentRuntimePool(LocalProfileExecutor(tmp_path))
+    runner = HermesAgentRunner(
+        runtime_pool=pool,
+        repository=repository,
+        agent_factory=lambda **kwargs: ContextAgent(**kwargs),
+    )
+    tenant = TenantContext("org_1", "workspace_1", "user_1", TenantRole.ADMIN)
+
+    list(runner.run(tenant, "hello", None))
+
+    assert seen["tenant"] == tenant
+    assert seen["repository"] is repository
+    assert str(seen["workspace_root"]).endswith("workspace")
