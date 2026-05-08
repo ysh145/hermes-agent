@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import Depends, FastAPI
+from fastapi.responses import FileResponse
 
 from server.auth import TokenAuthenticator, authorization_header
 from server.chat_api import chat_router
 from server.files_api import files_router
 from server.repositories import PlatformRepository
+
+STATIC_DIR = Path(__file__).with_name("static")
 
 
 class EmptyAgentRunner:
@@ -51,5 +56,9 @@ def create_app(
         tenant = repository.resolve_membership(user_id, workspace_id)
         sessions = repository.list_sessions(tenant.org_id, tenant.workspace_id, tenant.user_id)
         return {"sessions": sessions}
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
 
     return app
