@@ -8,6 +8,7 @@ from typing import Iterator
 from urllib.parse import urlparse
 
 from server.repositories import PlatformRepository
+from server.repositories_postgres import PostgresRepository
 
 
 @contextmanager
@@ -26,13 +27,26 @@ def database_url() -> str:
 def repository_from_url(url: str):
     parsed = urlparse(url)
     if parsed.scheme in ("postgres", "postgresql"):
-        return _unimplemented_postgres_repository()
+        return postgres_repository(url)
     if parsed.scheme == "sqlite":
         return sqlite_repository(Path(parsed.path))
     return sqlite_repository(Path(url))
 
 
 @contextmanager
-def _unimplemented_postgres_repository() -> Iterator[PlatformRepository]:
-    raise RuntimeError("Postgres repository adapter is not implemented")
-    yield
+def postgres_repository(url: str) -> Iterator[PostgresRepository]:
+    conn = _connect_postgres(url)
+    try:
+        yield PostgresRepository(conn)
+    finally:
+        conn.close()
+
+
+def _connect_postgres(url: str):
+    try:
+        import psycopg
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "Postgres repository requires psycopg. Install the web extra: pip install -e '.[web]'"
+        ) from exc
+    return psycopg.connect(url)
