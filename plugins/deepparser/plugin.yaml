@@ -1,0 +1,4 @@
+name: deepparser
+version: "0.1.0"
+description: DeepParser tools for workspace-scoped document parsing
+kind: tool

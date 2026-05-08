@@ -1,0 +1,52 @@
+import json
+from pathlib import Path
+
+from plugins.deepparser.tools import DeepParserToolContext, parse_document
+from server.tenant_context import TenantContext, TenantRole
+from server.workspace_paths import WorkspacePathResolver
+
+
+class FakeRepository:
+    def get_file(self, org_id, workspace_id, file_id):
+        assert org_id == "org_1"
+        assert workspace_id == "workspace_1"
+        assert file_id == "file_1"
+        return {
+            "id": "file_1",
+            "relative_path": "uploads/input.txt",
+            "content_type": "text/plain",
+            "size_bytes": 5,
+        }
+
+    def create_file(self, **kwargs):
+        self.created_file = kwargs
+
+
+def test_parse_document_uses_file_id_and_workspace_path(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    (workspace / "uploads").mkdir(parents=True)
+    (workspace / "uploads" / "input.txt").write_text("hello", encoding="utf-8")
+    calls = []
+
+    def fake_run(command, check, capture_output, text, env):
+        calls.append(command)
+        output = Path(command[-1])
+        output.write_text('{"text":"hello"}', encoding="utf-8")
+        return type("Result", (), {"stdout": "ok", "stderr": ""})()
+
+    monkeypatch.setattr("plugins.deepparser.tools.subprocess.run", fake_run)
+    repo = FakeRepository()
+    ctx = DeepParserToolContext(
+        tenant=TenantContext("org_1", "workspace_1", "user_1", TenantRole.MEMBER),
+        paths=WorkspacePathResolver(workspace),
+        repository=repo,
+        env={"DP_API_KEY": "secret"},
+    )
+
+    result = json.loads(parse_document(ctx, file_id="file_1", mode="layout", output_format="json"))
+
+    assert result["success"] is True
+    assert calls[0][0] == "dp_cli"
+    assert calls[0][1:4] == ["parse", "--mode", "layout"]
+    assert repo.created_file["workspace_id"] == "workspace_1"
+    assert repo.created_file["relative_path"].startswith("deepparser/")
