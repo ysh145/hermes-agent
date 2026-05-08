@@ -158,3 +158,23 @@ class PlatformRepository:
             "content_type": row[2],
             "size_bytes": row[3],
         }
+
+    def record_audit_event(
+        self,
+        *,
+        event_id: str,
+        org_id: str,
+        workspace_id: str | None,
+        user_id: str,
+        event_type: str,
+        payload_json: str,
+    ) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO audit_events
+                (id, org_id, workspace_id, user_id, event_type, payload_json)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (event_id, org_id, workspace_id, user_id, event_type, payload_json),
+        )
+        self.conn.commit()
