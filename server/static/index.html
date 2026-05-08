@@ -47,12 +47,18 @@
         cursor: pointer;
       }
       pre {
-        min-height: 300px;
         white-space: pre-wrap;
         background: white;
         border: 1px solid #d8d8d2;
         border-radius: 6px;
         padding: 12px;
+      }
+      #transcript {
+        min-height: 300px;
+      }
+      #status,
+      #files {
+        min-height: 120px;
       }
       .stack {
         display: grid;
@@ -79,8 +85,10 @@
       <aside class="stack">
         <label>
           Bearer token
-          <input id="token" aria-label="Bearer token" />
+          <input id="token" aria-label="Bearer token" value="token-user-1" />
         </label>
+        <button id="refresh-status" type="button">Refresh status</button>
+        <pre id="status"></pre>
         <input id="file" type="file" aria-label="Upload file" />
         <button id="upload" type="button">Upload</button>
         <pre id="files"></pre>
@@ -91,9 +99,19 @@
       const workspace = document.getElementById("workspace");
       const transcript = document.getElementById("transcript");
       const files = document.getElementById("files");
+      const status = document.getElementById("status");
 
       function headers() {
         return { Authorization: `Bearer ${token.value}` };
+      }
+
+      async function refreshStatus() {
+        const response = await fetch("/api/status", { headers: headers() });
+        const body = await response.json();
+        status.textContent = JSON.stringify(body, null, 2);
+        if (body.workspaces && body.workspaces[0]) {
+          workspace.value = body.workspaces[0].id;
+        }
       }
 
       document.getElementById("send").addEventListener("click", async () => {
@@ -117,6 +135,11 @@
         });
         const response = await fetch(`/api/workspaces/${workspace.value}/files`, { headers: headers() });
         files.textContent = JSON.stringify(await response.json(), null, 2);
+      });
+
+      document.getElementById("refresh-status").addEventListener("click", refreshStatus);
+      refreshStatus().catch((error) => {
+        status.textContent = String(error);
       });
     </script>
   </body>
