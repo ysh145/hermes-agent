@@ -29,6 +29,26 @@ def list_workspace_files(ctx: DeepParserToolContext) -> str:
     )
 
 
+def read_workspace_file(ctx: DeepParserToolContext, *, file_id: str, max_chars: int = 20000) -> str:
+    record = ctx.repository.get_file(ctx.tenant.org_id, ctx.tenant.workspace_id, file_id)
+    path = ctx.paths.resolve_for_read(record["relative_path"])
+    limit = max(1, min(int(max_chars or 20000), 100000))
+    text = path.read_text(encoding="utf-8", errors="replace")
+    truncated = len(text) > limit
+    return json.dumps(
+        {
+            "success": True,
+            "file_id": record["id"],
+            "relative_path": record["relative_path"],
+            "content_type": record["content_type"],
+            "size_bytes": record["size_bytes"],
+            "text": text[:limit],
+            "truncated": truncated,
+        },
+        ensure_ascii=False,
+    )
+
+
 def parse_document(
     ctx: DeepParserToolContext,
     *,
