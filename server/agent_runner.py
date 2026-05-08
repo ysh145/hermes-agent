@@ -10,6 +10,8 @@ from server.runtime_pool import AgentRuntimePool
 from server.tenant_context import TenantContext
 from server.tool_context import deepparser_context
 
+DEFAULT_DISABLED_TOOLSETS = ("terminal",)
+
 
 def _default_agent_factory(**kwargs):
     from run_agent import AIAgent
@@ -57,7 +59,7 @@ class HermesAgentRunner:
                     agent = self.agent_factory(
                         model=self.model,
                         enabled_toolsets=self.enabled_toolsets,
-                        disabled_toolsets=self.disabled_toolsets,
+                        disabled_toolsets=self._effective_disabled_toolsets(),
                         platform="saas",
                         session_id=session_id,
                         skip_memory=True,
@@ -76,6 +78,13 @@ class HermesAgentRunner:
             value = result.get("final_response")
             return "" if value is None else str(value)
         return "" if result is None else str(result)
+
+    def _effective_disabled_toolsets(self) -> list[str]:
+        disabled = list(self.disabled_toolsets or [])
+        for toolset in DEFAULT_DISABLED_TOOLSETS:
+            if toolset not in disabled:
+                disabled.append(toolset)
+        return disabled
 
 
 @contextmanager

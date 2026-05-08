@@ -49,6 +49,9 @@ def build_app(
     org_id: str,
     workspace_ids: list[str],
     use_echo_runner: bool = False,
+    model: str = "",
+    enabled_toolsets: list[str] | None = None,
+    disabled_toolsets: list[str] | None = None,
 ):
     database_path.parent.mkdir(parents=True, exist_ok=True)
     tenant_base_dir.mkdir(parents=True, exist_ok=True)
@@ -57,7 +60,17 @@ def build_app(
     repo.apply_schema()
     _seed_default_data(repo, user_id=user_id, org_id=org_id, workspace_ids=workspace_ids)
     pool = AgentRuntimePool(LocalProfileExecutor(tenant_base_dir))
-    runner = EchoRunner() if use_echo_runner else HermesAgentRunner(runtime_pool=pool, repository=repo)
+    runner = (
+        EchoRunner()
+        if use_echo_runner
+        else HermesAgentRunner(
+            runtime_pool=pool,
+            repository=repo,
+            model=model,
+            enabled_toolsets=enabled_toolsets,
+            disabled_toolsets=disabled_toolsets,
+        )
+    )
     app = create_app(
         repository=repo,
         token_map={token: user_id},
@@ -78,6 +91,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--user-id", default="user_1")
     parser.add_argument("--org-id", default="org_1")
     parser.add_argument("--workspace", action="append", dest="workspaces")
+    parser.add_argument("--model", default="")
+    parser.add_argument("--enable-toolset", action="append", dest="enabled_toolsets")
+    parser.add_argument("--disable-toolset", action="append", dest="disabled_toolsets")
     parser.add_argument("--echo", action="store_true", help="Use an echo runner instead of AIAgent.")
     return parser.parse_args(argv)
 
@@ -92,6 +108,9 @@ def main(argv: list[str] | None = None) -> None:
         org_id=args.org_id,
         workspace_ids=args.workspaces or ["workspace_1", "workspace_2"],
         use_echo_runner=args.echo,
+        model=args.model,
+        enabled_toolsets=args.enabled_toolsets,
+        disabled_toolsets=args.disabled_toolsets,
     )
     uvicorn.run(app, host=args.host, port=args.port)
 

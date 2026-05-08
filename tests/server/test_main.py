@@ -1,4 +1,4 @@
-from server.__main__ import build_app
+from server.__main__ import build_app, parse_args
 
 
 def test_build_app_seeds_default_workspace(tmp_path):
@@ -16,3 +16,20 @@ def test_build_app_seeds_default_workspace(tmp_path):
     assert "/health" in routes
     assert "/api/workspaces/{workspace_id}/chat" in routes
     assert "/api/workspaces/{workspace_id}/files" in routes
+
+
+def test_parse_args_accepts_agent_toolset_options():
+    args = parse_args(
+        [
+            "--model",
+            "gpt-test",
+            "--enable-toolset",
+            "deepparser",
+            "--disable-toolset",
+            "web",
+        ]
+    )
+
+    assert args.model == "gpt-test"
+    assert args.enabled_toolsets == ["deepparser"]
+    assert args.disabled_toolsets == ["web"]

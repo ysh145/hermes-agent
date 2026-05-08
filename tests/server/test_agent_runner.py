@@ -45,6 +45,7 @@ def test_hermes_agent_runner_injects_workspace_env_and_restores_parent_env(tmp_p
     assert events[1] == events[0] | {"event": "message.complete"}
     assert created[0].kwargs["session_id"] == "session_1"
     assert created[0].kwargs["platform"] == "saas"
+    assert created[0].kwargs["disabled_toolsets"] == ["terminal"]
     assert os.environ["HERMES_HOME"] == "parent-home"
     assert os.environ["TERMINAL_CWD"] == "parent-cwd"
     assert os.environ["HOME"] == "parent-user-home"
@@ -98,3 +99,26 @@ def test_hermes_agent_runner_sets_deepparser_context_when_repository_is_availabl
     assert seen["tenant"] == tenant
     assert seen["repository"] is repository
     assert str(seen["workspace_root"]).endswith("workspace")
+
+
+def test_hermes_agent_runner_merges_required_disabled_toolsets(tmp_path):
+    created = []
+
+    def factory(**kwargs):
+        agent = FakeAgent(**kwargs)
+        created.append(agent)
+        return agent
+
+    pool = AgentRuntimePool(LocalProfileExecutor(tmp_path))
+    runner = HermesAgentRunner(
+        runtime_pool=pool,
+        agent_factory=factory,
+        enabled_toolsets=["deepparser"],
+        disabled_toolsets=["web"],
+    )
+    tenant = TenantContext("org_1", "workspace_1", "user_1", TenantRole.ADMIN)
+
+    list(runner.run(tenant, "hello", None))
+
+    assert created[0].kwargs["enabled_toolsets"] == ["deepparser"]
+    assert created[0].kwargs["disabled_toolsets"] == ["web", "terminal"]
