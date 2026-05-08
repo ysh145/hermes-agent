@@ -66,3 +66,28 @@ def test_repository_lists_only_workspaces_available_to_user():
             "role": "member",
         }
     ]
+
+
+def test_repository_upserts_seed_data_idempotently():
+    conn = sqlite3.connect(":memory:")
+    repo = PlatformRepository(conn)
+    repo.apply_schema()
+
+    repo.upsert_user("user_1", "old@example.com")
+    repo.upsert_user("user_1", "new@example.com")
+    repo.upsert_organization("org_1", "Old")
+    repo.upsert_organization("org_1", "New")
+    repo.upsert_membership("org_1", "user_1", "member")
+    repo.upsert_membership("org_1", "user_1", "admin")
+    repo.upsert_workspace("workspace_1", "org_1", "Old")
+    repo.upsert_workspace("workspace_1", "org_1", "New")
+
+    assert repo.resolve_membership("user_1", "workspace_1").role == "admin"
+    assert repo.list_workspaces_for_user("user_1") == [
+        {
+            "id": "workspace_1",
+            "org_id": "org_1",
+            "name": "New",
+            "role": "admin",
+        }
+    ]

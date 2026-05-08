@@ -65,3 +65,19 @@ def test_postgres_repository_lists_workspace_rows_as_dicts():
             "role": "member",
         }
     ]
+
+
+def test_postgres_repository_upserts_use_on_conflict():
+    conn = FakePostgresConnection()
+    repo = PostgresRepository(conn)
+
+    repo.upsert_user("user_1", "sean@example.com")
+    repo.upsert_organization("org_1", "Org")
+    repo.upsert_membership("org_1", "user_1", "admin")
+    repo.upsert_workspace("workspace_1", "org_1", "Workspace")
+
+    sql_text = "\n".join(call[0] for call in conn.calls)
+    assert "ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email" in sql_text
+    assert "ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name" in sql_text
+    assert "ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role" in sql_text
+    assert conn.commits == 4

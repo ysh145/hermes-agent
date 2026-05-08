@@ -1,4 +1,4 @@
-from server.__main__ import build_app, parse_args
+from server.__main__ import build_app, parse_args, resolve_database_url
 
 
 def test_build_app_seeds_default_workspace(tmp_path):
@@ -65,6 +65,39 @@ def test_parse_args_accepts_container_executor_options():
     assert args.container_network == "none"
     assert args.container_memory_mb == 1024
     assert args.container_cpus == 1.5
+
+
+def test_parse_args_accepts_database_url():
+    args = parse_args(["--database-url", "postgresql://user:pass@localhost/hermes"])
+
+    assert args.database_url == "postgresql://user:pass@localhost/hermes"
+
+
+def test_resolve_database_url_prefers_explicit_url(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_SAAS_DATABASE_URL", "postgresql://env")
+
+    assert resolve_database_url(
+        explicit_url="postgresql://explicit",
+        database_path=tmp_path / "state.sqlite3",
+    ) == "postgresql://explicit"
+
+
+def test_resolve_database_url_uses_env_before_sqlite_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_SAAS_DATABASE_URL", "postgresql://env")
+
+    assert resolve_database_url(
+        explicit_url=None,
+        database_path=tmp_path / "state.sqlite3",
+    ) == "postgresql://env"
+
+
+def test_resolve_database_url_falls_back_to_sqlite_path(tmp_path, monkeypatch):
+    monkeypatch.delenv("HERMES_SAAS_DATABASE_URL", raising=False)
+
+    assert resolve_database_url(
+        explicit_url=None,
+        database_path=tmp_path / "state.sqlite3",
+    ) == str(tmp_path / "state.sqlite3")
 
 
 def test_build_app_status_works_with_file_sqlite_repository(tmp_path):

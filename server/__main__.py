@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 import uvicorn
 
 from server.agent_runner import HermesAgentRunner
 from server.app import create_app
-from server.db import sqlite_repository
+from server.db import repository_from_url
 from server.executors.container import ContainerExecutor
 from server.executors.local_profile import LocalProfileExecutor
 from server.runtime_pool import AgentRuntimePool
@@ -21,29 +22,17 @@ class EchoRunner:
 
 
 def _seed_default_data(repo, *, user_id: str, org_id: str, workspace_ids: list[str]) -> None:
-    repo.conn.execute(
-        "INSERT OR IGNORE INTO users (id, email) VALUES (?, ?)",
-        (user_id, f"{user_id}@local.hermes"),
-    )
-    repo.conn.execute(
-        "INSERT OR IGNORE INTO organizations (id, name) VALUES (?, ?)",
-        (org_id, org_id),
-    )
-    repo.conn.execute(
-        "INSERT OR IGNORE INTO memberships (org_id, user_id, role) VALUES (?, ?, ?)",
-        (org_id, user_id, "admin"),
-    )
+    repo.upsert_user(user_id, f"{user_id}@local.hermes")
+    repo.upsert_organization(org_id, org_id)
+    repo.upsert_membership(org_id, user_id, "admin")
     for workspace_id in workspace_ids:
-        repo.conn.execute(
-            "INSERT OR IGNORE INTO workspaces (id, org_id, name) VALUES (?, ?, ?)",
-            (workspace_id, org_id, workspace_id),
-        )
-    repo.conn.commit()
+        repo.upsert_workspace(workspace_id, org_id, workspace_id)
 
 
 def build_app(
     *,
     database_path: Path,
+    database_url: str | None = None,
     tenant_base_dir: Path,
     token: str,
     user_id: str,
@@ -62,9 +51,11 @@ def build_app(
     container_memory_mb: int = 2048,
     container_cpus: float = 1.0,
 ):
-    database_path.parent.mkdir(parents=True, exist_ok=True)
+    resolved_database_url = resolve_database_url(explicit_url=database_url, database_path=database_path)
+    if not _is_postgres_url(resolved_database_url):
+        Path(resolved_database_url).parent.mkdir(parents=True, exist_ok=True)
     tenant_base_dir.mkdir(parents=True, exist_ok=True)
-    repo_cm = sqlite_repository(database_path)
+    repo_cm = repository_from_url(resolved_database_url)
     repo = repo_cm.__enter__()
     repo.apply_schema()
     _seed_default_data(repo, user_id=user_id, org_id=org_id, workspace_ids=workspace_ids)
@@ -109,6 +100,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--database", type=Path, default=Path(".hermes-saas/state.sqlite3"))
+    parser.add_argument("--database-url")
     parser.add_argument("--tenant-base-dir", type=Path, default=Path(".hermes-saas/tenants"))
     parser.add_argument("--token", default="token-user-1")
     parser.add_argument("--user-id", default="user_1")
@@ -129,10 +121,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def resolve_database_url(*, explicit_url: str | None, database_path: Path) -> str:
+    if explicit_url:
+        return explicit_url
+    env_url = os.environ.get("HERMES_SAAS_DATABASE_URL", "").strip()
+    if env_url:
+        return env_url
+    return str(database_path)
+
+
+def _is_postgres_url(value: str) -> bool:
+    return value.startswith("postgres://") or value.startswith("postgresql://")
+
+
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     app = build_app(
         database_path=args.database,
+        database_url=args.database_url,
         tenant_base_dir=args.tenant_base_dir,
         token=args.token,
         user_id=args.user_id,

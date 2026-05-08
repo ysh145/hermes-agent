@@ -23,9 +23,29 @@ class PlatformRepository:
         )
         self.conn.commit()
 
+    def upsert_user(self, user_id: str, email: str) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO users (id, email) VALUES (?, ?)
+            ON CONFLICT(id) DO UPDATE SET email = excluded.email
+            """,
+            (user_id, email),
+        )
+        self.conn.commit()
+
     def create_organization(self, org_id: str, name: str) -> None:
         self.conn.execute(
             "INSERT INTO organizations (id, name) VALUES (?, ?)",
+            (org_id, name),
+        )
+        self.conn.commit()
+
+    def upsert_organization(self, org_id: str, name: str) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO organizations (id, name) VALUES (?, ?)
+            ON CONFLICT(id) DO UPDATE SET name = excluded.name
+            """,
             (org_id, name),
         )
         self.conn.commit()
@@ -37,9 +57,29 @@ class PlatformRepository:
         )
         self.conn.commit()
 
+    def upsert_membership(self, org_id: str, user_id: str, role: str) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO memberships (org_id, user_id, role) VALUES (?, ?, ?)
+            ON CONFLICT(org_id, user_id) DO UPDATE SET role = excluded.role
+            """,
+            (org_id, user_id, role),
+        )
+        self.conn.commit()
+
     def create_workspace(self, workspace_id: str, org_id: str, name: str) -> None:
         self.conn.execute(
             "INSERT INTO workspaces (id, org_id, name) VALUES (?, ?, ?)",
+            (workspace_id, org_id, name),
+        )
+        self.conn.commit()
+
+    def upsert_workspace(self, workspace_id: str, org_id: str, name: str) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO workspaces (id, org_id, name) VALUES (?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET org_id = excluded.org_id, name = excluded.name
+            """,
             (workspace_id, org_id, name),
         )
         self.conn.commit()

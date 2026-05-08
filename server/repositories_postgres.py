@@ -24,9 +24,29 @@ class PostgresRepository:
         )
         self.conn.commit()
 
+    def upsert_user(self, user_id: str, email: str) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO users (id, email) VALUES (%s, %s)
+            ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email
+            """,
+            (user_id, email),
+        )
+        self.conn.commit()
+
     def create_organization(self, org_id: str, name: str) -> None:
         self.conn.execute(
             "INSERT INTO organizations (id, name) VALUES (%s, %s)",
+            (org_id, name),
+        )
+        self.conn.commit()
+
+    def upsert_organization(self, org_id: str, name: str) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO organizations (id, name) VALUES (%s, %s)
+            ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name
+            """,
             (org_id, name),
         )
         self.conn.commit()
@@ -38,9 +58,29 @@ class PostgresRepository:
         )
         self.conn.commit()
 
+    def upsert_membership(self, org_id: str, user_id: str, role: str) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO memberships (org_id, user_id, role) VALUES (%s, %s, %s)
+            ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role
+            """,
+            (org_id, user_id, role),
+        )
+        self.conn.commit()
+
     def create_workspace(self, workspace_id: str, org_id: str, name: str) -> None:
         self.conn.execute(
             "INSERT INTO workspaces (id, org_id, name) VALUES (%s, %s, %s)",
+            (workspace_id, org_id, name),
+        )
+        self.conn.commit()
+
+    def upsert_workspace(self, workspace_id: str, org_id: str, name: str) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO workspaces (id, org_id, name) VALUES (%s, %s, %s)
+            ON CONFLICT (id) DO UPDATE SET org_id = EXCLUDED.org_id, name = EXCLUDED.name
+            """,
             (workspace_id, org_id, name),
         )
         self.conn.commit()
