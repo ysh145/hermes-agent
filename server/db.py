@@ -11,7 +11,7 @@ from server.repositories import PlatformRepository
 
 @contextmanager
 def sqlite_repository(path: Path) -> Iterator[PlatformRepository]:
-    conn = sqlite3.connect(str(path))
+    conn = sqlite3.connect(str(path), check_same_thread=False)
     try:
         yield PlatformRepository(conn)
     finally:

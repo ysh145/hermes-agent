@@ -33,3 +33,23 @@ def test_parse_args_accepts_agent_toolset_options():
     assert args.model == "gpt-test"
     assert args.enabled_toolsets == ["deepparser"]
     assert args.disabled_toolsets == ["web"]
+
+
+def test_build_app_status_works_with_file_sqlite_repository(tmp_path):
+    app = build_app(
+        database_path=tmp_path / "state.sqlite3",
+        tenant_base_dir=tmp_path / "tenants",
+        token="token-user-1",
+        user_id="user_1",
+        org_id="org_1",
+        workspace_ids=["workspace_1"],
+        use_echo_runner=True,
+    )
+
+    from fastapi.testclient import TestClient
+
+    client = TestClient(app)
+    response = client.get("/api/status", headers={"Authorization": "Bearer token-user-1"})
+
+    assert response.status_code == 200
+    assert response.json()["workspaces"][0]["id"] == "workspace_1"
