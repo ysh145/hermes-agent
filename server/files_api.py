@@ -63,7 +63,10 @@ def files_router(
         user_id = authenticator.user_for_authorization(authorization)
         tenant = repository.resolve_membership(user_id, workspace_id)
         runtime = runtime_pool.get(tenant).runtime
-        record = repository.get_file(tenant.org_id, tenant.workspace_id, file_id)
+        try:
+            record = repository.get_file(tenant.org_id, tenant.workspace_id, file_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="file not found") from exc
         path = runtime.paths.resolve_for_read(record["relative_path"])
         return FileResponse(path, media_type=record["content_type"], filename=path.name)
 
