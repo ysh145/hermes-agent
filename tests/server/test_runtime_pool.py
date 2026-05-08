@@ -33,7 +33,9 @@ def test_runtime_pool_reclaims_idle_runtime(tmp_path, monkeypatch):
     first = pool.get(ctx)
     now["value"] = 111.0
     reclaimed = pool.reclaim_idle()
+    runtime_count = pool.runtime_count()
     second = pool.get(ctx)
 
     assert reclaimed == 1
+    assert runtime_count == 0
     assert first is not second

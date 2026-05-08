@@ -44,3 +44,27 @@ def test_workspace_endpoint_resolves_membership_from_token():
 
     assert response.status_code == 200
     assert response.json() == {"sessions": []}
+
+
+def test_status_endpoint_returns_authenticated_service_state():
+    client = TestClient(create_app(repository=_repo(), token_map={"token-user-1": "user_1"}))
+
+    response = client.get(
+        "/api/status",
+        headers={"Authorization": "Bearer token-user-1"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["user_id"] == "user_1"
+    assert body["runner"]["type"] == "EmptyAgentRunner"
+    assert body["runtime_count"] == 0
+    assert body["workspaces"] == [
+        {
+            "id": "workspace_1",
+            "org_id": "org_1",
+            "name": "Default",
+            "role": "admin",
+        }
+    ]

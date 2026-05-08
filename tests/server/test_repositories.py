@@ -43,3 +43,26 @@ def test_repository_session_index_is_scoped_to_workspace():
 
     assert len(repo.list_sessions("org_1", "workspace_1", "user_1")) == 1
     assert repo.list_sessions("org_1", "workspace_2", "user_1") == []
+
+
+def test_repository_lists_only_workspaces_available_to_user():
+    conn = sqlite3.connect(":memory:")
+    repo = PlatformRepository(conn)
+    repo.apply_schema()
+    repo.create_user("user_1", "sean@example.com")
+    repo.create_user("user_2", "alex@example.com")
+    repo.create_organization("org_1", "Acme")
+    repo.create_organization("org_2", "Other")
+    repo.add_membership("org_1", "user_1", "member")
+    repo.add_membership("org_2", "user_2", "admin")
+    repo.create_workspace("workspace_1", "org_1", "Default")
+    repo.create_workspace("workspace_2", "org_2", "Other")
+
+    assert repo.list_workspaces_for_user("user_1") == [
+        {
+            "id": "workspace_1",
+            "org_id": "org_1",
+            "name": "Default",
+            "role": "member",
+        }
+    ]

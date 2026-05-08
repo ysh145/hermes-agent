@@ -53,3 +53,7 @@ class AgentRuntimePool:
             for key in keys:
                 self._runtimes.pop(key, None)
             return len(keys)
+
+    def runtime_count(self) -> int:
+        with self._lock:
+            return len(self._runtimes)

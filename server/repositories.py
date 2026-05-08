@@ -44,6 +44,27 @@ class PlatformRepository:
         )
         self.conn.commit()
 
+    def list_workspaces_for_user(self, user_id: str) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """
+            SELECT w.id, w.org_id, w.name, m.role
+            FROM workspaces w
+            JOIN memberships m ON m.org_id = w.org_id
+            WHERE m.user_id = ?
+            ORDER BY w.org_id, w.id
+            """,
+            (user_id,),
+        ).fetchall()
+        return [
+            {
+                "id": row[0],
+                "org_id": row[1],
+                "name": row[2],
+                "role": row[3],
+            }
+            for row in rows
+        ]
+
     def resolve_membership(self, user_id: str, workspace_id: str) -> TenantContext:
         row = self.conn.execute(
             """

@@ -27,11 +27,12 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI(title="Hermes SaaS")
     authenticator = TokenAuthenticator(token_map or {})
+    effective_agent_runner = agent_runner or EmptyAgentRunner()
     app.include_router(
         chat_router(
             repository=repository,
             authenticator=authenticator,
-            agent_runner=agent_runner or EmptyAgentRunner(),
+            agent_runner=effective_agent_runner,
         )
     )
     if runtime_pool is not None:
@@ -46,6 +47,19 @@ def create_app(
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/status")
+    def status(
+        authorization: str | None = Depends(authorization_header),
+    ) -> dict:
+        user_id = authenticator.user_for_authorization(authorization)
+        return {
+            "status": "ok",
+            "user_id": user_id,
+            "runner": _runner_status(effective_agent_runner),
+            "runtime_count": runtime_pool.runtime_count() if runtime_pool is not None else 0,
+            "workspaces": repository.list_workspaces_for_user(user_id),
+        }
 
     @app.get("/api/workspaces/{workspace_id}/sessions")
     def list_sessions(
@@ -62,3 +76,18 @@ def create_app(
         return FileResponse(STATIC_DIR / "index.html")
 
     return app
+
+
+def _runner_status(agent_runner) -> dict:
+    disabled_toolsets = getattr(agent_runner, "disabled_toolsets", None)
+    effective_disabled = (
+        agent_runner._effective_disabled_toolsets()
+        if hasattr(agent_runner, "_effective_disabled_toolsets")
+        else disabled_toolsets
+    )
+    return {
+        "type": type(agent_runner).__name__,
+        "model": getattr(agent_runner, "model", ""),
+        "enabled_toolsets": getattr(agent_runner, "enabled_toolsets", None),
+        "disabled_toolsets": effective_disabled,
+    }
