@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from plugins.deepparser.tools import parse_document
+from plugins.deepparser.tools import list_workspace_files, parse_document
 from server.tool_context import get_deepparser_context
 
 
@@ -9,6 +9,19 @@ def _resolve_context(kwargs):
 
 
 def register(ctx):
+    ctx.register_tool(
+        name="workspace_list_files",
+        toolset="deepparser",
+        schema={
+            "name": "workspace_list_files",
+            "description": "List files uploaded to the current SaaS workspace. Never reads host files.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+            },
+        },
+        handler=lambda args, **kwargs: list_workspace_files(_resolve_context(kwargs)),
+    )
     ctx.register_tool(
         name="deepparser_parse_document",
         toolset="deepparser",

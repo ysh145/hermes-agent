@@ -91,7 +91,11 @@ def _runner_status(agent_runner) -> dict:
         "provider": _runner_attr(agent_runner, "provider"),
         "base_url": _runner_attr(agent_runner, "base_url"),
         "api_mode": _runner_attr(agent_runner, "api_mode"),
-        "enabled_toolsets": getattr(agent_runner, "enabled_toolsets", None),
+        "enabled_toolsets": (
+            agent_runner._effective_enabled_toolsets()
+            if hasattr(agent_runner, "_effective_enabled_toolsets")
+            else getattr(agent_runner, "enabled_toolsets", None)
+        ),
         "disabled_toolsets": effective_disabled,
     }
 

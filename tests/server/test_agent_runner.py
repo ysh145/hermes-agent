@@ -6,6 +6,9 @@ from server.runtime_pool import AgentRuntimePool
 from server.tenant_context import TenantContext, TenantRole
 from server.tool_context import get_deepparser_context
 
+EXPECTED_DEFAULT_DISABLED_TOOLSETS = ["terminal", "file", "code_execution", "delegation"]
+EXPECTED_DEFAULT_ENABLED_TOOLSETS = ["deepparser", "clarify"]
+
 
 class FakeAgent:
     def __init__(self, **kwargs):
@@ -45,7 +48,8 @@ def test_hermes_agent_runner_injects_workspace_env_and_restores_parent_env(tmp_p
     assert events[1] == events[0] | {"event": "message.complete"}
     assert created[0].kwargs["session_id"] == "session_1"
     assert created[0].kwargs["platform"] == "saas"
-    assert created[0].kwargs["disabled_toolsets"] == ["terminal"]
+    assert created[0].kwargs["enabled_toolsets"] == EXPECTED_DEFAULT_ENABLED_TOOLSETS
+    assert created[0].kwargs["disabled_toolsets"] == EXPECTED_DEFAULT_DISABLED_TOOLSETS
     assert os.environ["HERMES_HOME"] == "parent-home"
     assert os.environ["TERMINAL_CWD"] == "parent-cwd"
     assert os.environ["HOME"] == "parent-user-home"
@@ -121,7 +125,7 @@ def test_hermes_agent_runner_merges_required_disabled_toolsets(tmp_path):
     list(runner.run(tenant, "hello", None))
 
     assert created[0].kwargs["enabled_toolsets"] == ["deepparser"]
-    assert created[0].kwargs["disabled_toolsets"] == ["web", "terminal"]
+    assert created[0].kwargs["disabled_toolsets"] == ["web", *EXPECTED_DEFAULT_DISABLED_TOOLSETS]
 
 
 def test_hermes_agent_runner_loads_model_runtime_from_config(tmp_path, monkeypatch):

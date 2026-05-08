@@ -17,6 +17,18 @@ class DeepParserToolContext:
     env: dict[str, str]
 
 
+def list_workspace_files(ctx: DeepParserToolContext) -> str:
+    files = ctx.repository.list_files(ctx.tenant.org_id, ctx.tenant.workspace_id)
+    return json.dumps(
+        {
+            "success": True,
+            "workspace_id": ctx.tenant.workspace_id,
+            "files": files,
+        },
+        ensure_ascii=False,
+    )
+
+
 def parse_document(
     ctx: DeepParserToolContext,
     *,

@@ -10,7 +10,8 @@ from server.runtime_pool import AgentRuntimePool
 from server.tenant_context import TenantContext
 from server.tool_context import deepparser_context
 
-DEFAULT_DISABLED_TOOLSETS = ("terminal",)
+DEFAULT_ENABLED_TOOLSETS = ("deepparser", "clarify")
+DEFAULT_DISABLED_TOOLSETS = ("terminal", "file", "code_execution", "delegation")
 
 
 def _default_agent_factory(**kwargs):
@@ -71,7 +72,7 @@ class HermesAgentRunner:
                         base_url=agent_config["base_url"],
                         api_key=agent_config["api_key"],
                         api_mode=agent_config["api_mode"],
-                        enabled_toolsets=self.enabled_toolsets,
+                        enabled_toolsets=self._effective_enabled_toolsets(),
                         disabled_toolsets=self._effective_disabled_toolsets(),
                         platform="saas",
                         session_id=session_id,
@@ -98,6 +99,11 @@ class HermesAgentRunner:
             if toolset not in disabled:
                 disabled.append(toolset)
         return disabled
+
+    def _effective_enabled_toolsets(self) -> list[str] | None:
+        if self.enabled_toolsets is not None:
+            return self.enabled_toolsets
+        return list(DEFAULT_ENABLED_TOOLSETS)
 
     def _effective_agent_config(self) -> dict[str, str | None]:
         model_config = self._default_agent_config
