@@ -44,6 +44,29 @@ def test_parse_args_accepts_agent_toolset_options():
     assert args.disabled_toolsets == ["web"]
 
 
+def test_parse_args_accepts_container_executor_options():
+    args = parse_args(
+        [
+            "--executor",
+            "container",
+            "--container-image",
+            "hermes-agent:test",
+            "--container-network",
+            "none",
+            "--container-memory-mb",
+            "1024",
+            "--container-cpus",
+            "1.5",
+        ]
+    )
+
+    assert args.executor == "container"
+    assert args.container_image == "hermes-agent:test"
+    assert args.container_network == "none"
+    assert args.container_memory_mb == 1024
+    assert args.container_cpus == 1.5
+
+
 def test_build_app_status_works_with_file_sqlite_repository(tmp_path):
     app = build_app(
         database_path=tmp_path / "state.sqlite3",

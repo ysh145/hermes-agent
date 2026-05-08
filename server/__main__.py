@@ -8,6 +8,7 @@ import uvicorn
 from server.agent_runner import HermesAgentRunner
 from server.app import create_app
 from server.db import sqlite_repository
+from server.executors.container import ContainerExecutor
 from server.executors.local_profile import LocalProfileExecutor
 from server.runtime_pool import AgentRuntimePool
 
@@ -55,6 +56,11 @@ def build_app(
     api_mode: str | None = None,
     enabled_toolsets: list[str] | None = None,
     disabled_toolsets: list[str] | None = None,
+    executor: str = "local",
+    container_image: str = "hermes-agent:latest",
+    container_network: str = "none",
+    container_memory_mb: int = 2048,
+    container_cpus: float = 1.0,
 ):
     database_path.parent.mkdir(parents=True, exist_ok=True)
     tenant_base_dir.mkdir(parents=True, exist_ok=True)
@@ -62,7 +68,18 @@ def build_app(
     repo = repo_cm.__enter__()
     repo.apply_schema()
     _seed_default_data(repo, user_id=user_id, org_id=org_id, workspace_ids=workspace_ids)
-    pool = AgentRuntimePool(LocalProfileExecutor(tenant_base_dir))
+    workspace_executor = (
+        ContainerExecutor(
+            tenant_base_dir,
+            image=container_image,
+            network=container_network,
+            memory_mb=container_memory_mb,
+            cpus=container_cpus,
+        )
+        if executor == "container"
+        else LocalProfileExecutor(tenant_base_dir)
+    )
+    pool = AgentRuntimePool(workspace_executor)
     runner = (
         EchoRunner()
         if use_echo_runner
@@ -103,6 +120,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--api-mode")
     parser.add_argument("--enable-toolset", action="append", dest="enabled_toolsets")
     parser.add_argument("--disable-toolset", action="append", dest="disabled_toolsets")
+    parser.add_argument("--executor", choices=("local", "container"), default="local")
+    parser.add_argument("--container-image", default="hermes-agent:latest")
+    parser.add_argument("--container-network", default="none")
+    parser.add_argument("--container-memory-mb", type=int, default=2048)
+    parser.add_argument("--container-cpus", type=float, default=1.0)
     parser.add_argument("--echo", action="store_true", help="Use an echo runner instead of AIAgent.")
     return parser.parse_args(argv)
 
@@ -123,6 +145,11 @@ def main(argv: list[str] | None = None) -> None:
         api_mode=args.api_mode,
         enabled_toolsets=args.enabled_toolsets,
         disabled_toolsets=args.disabled_toolsets,
+        executor=args.executor,
+        container_image=args.container_image,
+        container_network=args.container_network,
+        container_memory_mb=args.container_memory_mb,
+        container_cpus=args.container_cpus,
     )
     uvicorn.run(app, host=args.host, port=args.port)
 
