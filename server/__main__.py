@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import uvicorn
+
+from server.agent_runner import HermesAgentRunner
+from server.app import create_app
+from server.db import sqlite_repository
+from server.executors.local_profile import LocalProfileExecutor
+from server.runtime_pool import AgentRuntimePool
+
+
+class EchoRunner:
+    def run(self, tenant, message: str, session_id: str | None):
+        text = f"{tenant.workspace_id}: {message}"
+        yield {"event": "message.delta", "data": {"text": text}}
+        yield {"event": "message.complete", "data": {"text": text}}
+
+
+def _seed_default_data(repo, *, user_id: str, org_id: str, workspace_ids: list[str]) -> None:
+    repo.conn.execute(
+        "INSERT OR IGNORE INTO users (id, email) VALUES (?, ?)",
+        (user_id, f"{user_id}@local.hermes"),
+    )
+    repo.conn.execute(
+        "INSERT OR IGNORE INTO organizations (id, name) VALUES (?, ?)",
+        (org_id, org_id),
+    )
+    repo.conn.execute(
+        "INSERT OR IGNORE INTO memberships (org_id, user_id, role) VALUES (?, ?, ?)",
+        (org_id, user_id, "admin"),
+    )
+    for workspace_id in workspace_ids:
+        repo.conn.execute(
+            "INSERT OR IGNORE INTO workspaces (id, org_id, name) VALUES (?, ?, ?)",
+            (workspace_id, org_id, workspace_id),
+        )
+    repo.conn.commit()
+
+
+def build_app(
+    *,
+    database_path: Path,
+    tenant_base_dir: Path,
+    token: str,
+    user_id: str,
+    org_id: str,
+    workspace_ids: list[str],
+    use_echo_runner: bool = False,
+):
+    database_path.parent.mkdir(parents=True, exist_ok=True)
+    tenant_base_dir.mkdir(parents=True, exist_ok=True)
+    repo_cm = sqlite_repository(database_path)
+    repo = repo_cm.__enter__()
+    repo.apply_schema()
+    _seed_default_data(repo, user_id=user_id, org_id=org_id, workspace_ids=workspace_ids)
+    pool = AgentRuntimePool(LocalProfileExecutor(tenant_base_dir))
+    runner = EchoRunner() if use_echo_runner else HermesAgentRunner(runtime_pool=pool)
+    app = create_app(
+        repository=repo,
+        token_map={token: user_id},
+        runtime_pool=pool,
+        agent_runner=runner,
+    )
+    app.state.repository_context = repo_cm
+    return app
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run the Hermes multi-tenant SaaS MVP server.")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--database", type=Path, default=Path(".hermes-saas/state.sqlite3"))
+    parser.add_argument("--tenant-base-dir", type=Path, default=Path(".hermes-saas/tenants"))
+    parser.add_argument("--token", default="token-user-1")
+    parser.add_argument("--user-id", default="user_1")
+    parser.add_argument("--org-id", default="org_1")
+    parser.add_argument("--workspace", action="append", dest="workspaces")
+    parser.add_argument("--echo", action="store_true", help="Use an echo runner instead of AIAgent.")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    app = build_app(
+        database_path=args.database,
+        tenant_base_dir=args.tenant_base_dir,
+        token=args.token,
+        user_id=args.user_id,
+        org_id=args.org_id,
+        workspace_ids=args.workspaces or ["workspace_1", "workspace_2"],
+        use_echo_runner=args.echo,
+    )
+    uvicorn.run(app, host=args.host, port=args.port)
+
+
+if __name__ == "__main__":
+    main()
