@@ -27,10 +27,19 @@ def test_parse_args_accepts_agent_toolset_options():
             "deepparser",
             "--disable-toolset",
             "web",
+            "--provider",
+            "kimi-coding",
+            "--base-url",
+            "https://example.test/v1",
+            "--api-mode",
+            "chat_completions",
         ]
     )
 
     assert args.model == "gpt-test"
+    assert args.provider == "kimi-coding"
+    assert args.base_url == "https://example.test/v1"
+    assert args.api_mode == "chat_completions"
     assert args.enabled_toolsets == ["deepparser"]
     assert args.disabled_toolsets == ["web"]
 

@@ -87,7 +87,19 @@ def _runner_status(agent_runner) -> dict:
     )
     return {
         "type": type(agent_runner).__name__,
-        "model": getattr(agent_runner, "model", ""),
+        "model": _runner_attr(agent_runner, "model"),
+        "provider": _runner_attr(agent_runner, "provider"),
+        "base_url": _runner_attr(agent_runner, "base_url"),
+        "api_mode": _runner_attr(agent_runner, "api_mode"),
         "enabled_toolsets": getattr(agent_runner, "enabled_toolsets", None),
         "disabled_toolsets": effective_disabled,
     }
+
+
+def _runner_attr(agent_runner, name: str):
+    value = getattr(agent_runner, name, None)
+    if value is not None:
+        return value
+    if hasattr(agent_runner, "_effective_agent_config"):
+        return agent_runner._effective_agent_config().get(name)
+    return value

@@ -122,3 +122,138 @@ def test_hermes_agent_runner_merges_required_disabled_toolsets(tmp_path):
 
     assert created[0].kwargs["enabled_toolsets"] == ["deepparser"]
     assert created[0].kwargs["disabled_toolsets"] == ["web", "terminal"]
+
+
+def test_hermes_agent_runner_loads_model_runtime_from_config(tmp_path, monkeypatch):
+    created = []
+    monkeypatch.setattr(
+        "server.agent_runner._load_model_config",
+        lambda: {
+            "model": "kimi-k2.5",
+            "provider": "kimi-coding",
+            "base_url": "https://coding.dashscope.aliyuncs.com/v1",
+            "api_mode": "openai_completions",
+        },
+    )
+    monkeypatch.setattr("server.agent_runner._api_key_for_provider", lambda provider: "secret-key")
+    monkeypatch.setattr("server.agent_runner._base_url_for_provider", lambda provider: None)
+
+    def factory(**kwargs):
+        agent = FakeAgent(**kwargs)
+        created.append(agent)
+        return agent
+
+    pool = AgentRuntimePool(LocalProfileExecutor(tmp_path))
+    runner = HermesAgentRunner(runtime_pool=pool, agent_factory=factory)
+    tenant = TenantContext("org_1", "workspace_1", "user_1", TenantRole.ADMIN)
+
+    list(runner.run(tenant, "hello", None))
+
+    assert created[0].kwargs["model"] == "kimi-k2.5"
+    assert created[0].kwargs["provider"] == "kimi-coding"
+    assert created[0].kwargs["base_url"] == "https://coding.dashscope.aliyuncs.com/v1"
+    assert created[0].kwargs["api_key"] == "secret-key"
+    assert created[0].kwargs["api_mode"] == "chat_completions"
+
+
+def test_hermes_agent_runner_prefers_provider_auth_base_url(tmp_path, monkeypatch):
+    created = []
+    monkeypatch.setattr(
+        "server.agent_runner._load_model_config",
+        lambda: {
+            "model": "kimi-k2.5",
+            "provider": "kimi-coding",
+            "base_url": "https://wrong.example/v1",
+            "api_mode": None,
+        },
+    )
+    monkeypatch.setattr(
+        "server.agent_runner._base_url_for_provider",
+        lambda provider: "https://api.kimi.com/coding",
+    )
+    monkeypatch.setattr("server.agent_runner._api_key_for_provider", lambda provider: "secret-key")
+
+    def factory(**kwargs):
+        agent = FakeAgent(**kwargs)
+        created.append(agent)
+        return agent
+
+    pool = AgentRuntimePool(LocalProfileExecutor(tmp_path))
+    runner = HermesAgentRunner(runtime_pool=pool, agent_factory=factory)
+    tenant = TenantContext("org_1", "workspace_1", "user_1", TenantRole.ADMIN)
+
+    list(runner.run(tenant, "hello", None))
+
+    assert created[0].kwargs["base_url"] == "https://api.kimi.com/coding"
+    assert created[0].kwargs["api_mode"] == "anthropic_messages"
+
+
+def test_hermes_agent_runner_surfaces_error_result_text(tmp_path):
+    class ErrorAgent:
+        def __init__(self, **kwargs):
+            pass
+
+        def run_conversation(self, user_message: str, conversation_history=None):
+            return {"error": "provider rejected request"}
+
+    pool = AgentRuntimePool(LocalProfileExecutor(tmp_path))
+    runner = HermesAgentRunner(runtime_pool=pool, agent_factory=lambda **kwargs: ErrorAgent(**kwargs))
+    tenant = TenantContext("org_1", "workspace_1", "user_1", TenantRole.ADMIN)
+
+    events = list(runner.run(tenant, "hello", None))
+
+    assert events[0]["data"]["text"] == "provider rejected request"
+
+
+def test_hermes_agent_runner_caches_model_config_before_runtime_env_changes(tmp_path, monkeypatch):
+    calls = {"count": 0}
+
+    def load_model_config():
+        calls["count"] += 1
+        return {
+            "model": "configured-model",
+            "provider": "configured-provider",
+            "base_url": None,
+            "api_mode": None,
+        }
+
+    monkeypatch.setattr("server.agent_runner._load_model_config", load_model_config)
+    monkeypatch.setattr("server.agent_runner._api_key_for_provider", lambda provider: None)
+    monkeypatch.setattr("server.agent_runner._base_url_for_provider", lambda provider: None)
+    pool = AgentRuntimePool(LocalProfileExecutor(tmp_path))
+    runner = HermesAgentRunner(
+        runtime_pool=pool,
+        agent_factory=lambda **kwargs: FakeAgent(**kwargs),
+    )
+    tenant = TenantContext("org_1", "workspace_1", "user_1", TenantRole.ADMIN)
+
+    list(runner.run(tenant, "hello", None))
+    runner._effective_agent_config()
+
+    assert calls["count"] == 1
+
+
+def test_hermes_agent_runner_loads_model_config_before_workspace_env_patch(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setenv("HERMES_HOME", "parent-home")
+
+    def load_model_config():
+        seen["hermes_home"] = os.environ.get("HERMES_HOME")
+        return {
+            "model": "configured-model",
+            "provider": None,
+            "base_url": None,
+            "api_mode": None,
+        }
+
+    monkeypatch.setattr("server.agent_runner._load_model_config", load_model_config)
+    pool = AgentRuntimePool(LocalProfileExecutor(tmp_path))
+    runner = HermesAgentRunner(
+        runtime_pool=pool,
+        agent_factory=lambda **kwargs: FakeAgent(**kwargs),
+    )
+    tenant = TenantContext("org_1", "workspace_1", "user_1", TenantRole.ADMIN)
+
+    list(runner.run(tenant, "hello", None))
+
+    assert seen["hermes_home"] == "parent-home"

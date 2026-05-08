@@ -121,7 +121,7 @@
           headers: Object.assign(headers(), { "Content-Type": "application/json" }),
           body: JSON.stringify({ message: document.getElementById("message").value }),
         });
-        transcript.textContent = await response.text();
+        transcript.textContent = parseSseText(await response.text());
       });
 
       document.getElementById("upload").addEventListener("click", async () => {
@@ -141,6 +141,22 @@
       refreshStatus().catch((error) => {
         status.textContent = String(error);
       });
+
+      function parseSseText(payload) {
+        const lines = payload.split(/\r?\n/);
+        const messages = [];
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          try {
+            const event = JSON.parse(line.slice(6));
+            if (event.text) messages.push(event.text);
+            if (event.message) messages.push(event.message);
+          } catch (_error) {
+            messages.push(line.slice(6));
+          }
+        }
+        return messages.join("\n").trim() || payload;
+      }
     </script>
   </body>
 </html>

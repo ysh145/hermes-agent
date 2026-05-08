@@ -22,5 +22,6 @@ def test_saas_ui_is_served_without_local_dashboard_controls():
     assert "Hermes Workspace" in response.text
     assert "/api/workspaces/" in response.text
     assert "/api/status" in response.text
+    assert "parseSseText" in response.text
     assert "/api/config" not in response.text
     assert "/api/env" not in response.text

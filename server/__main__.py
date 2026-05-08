@@ -49,7 +49,10 @@ def build_app(
     org_id: str,
     workspace_ids: list[str],
     use_echo_runner: bool = False,
-    model: str = "",
+    model: str | None = None,
+    provider: str | None = None,
+    base_url: str | None = None,
+    api_mode: str | None = None,
     enabled_toolsets: list[str] | None = None,
     disabled_toolsets: list[str] | None = None,
 ):
@@ -67,6 +70,9 @@ def build_app(
             runtime_pool=pool,
             repository=repo,
             model=model,
+            provider=provider,
+            base_url=base_url,
+            api_mode=api_mode,
             enabled_toolsets=enabled_toolsets,
             disabled_toolsets=disabled_toolsets,
         )
@@ -91,7 +97,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--user-id", default="user_1")
     parser.add_argument("--org-id", default="org_1")
     parser.add_argument("--workspace", action="append", dest="workspaces")
-    parser.add_argument("--model", default="")
+    parser.add_argument("--model")
+    parser.add_argument("--provider")
+    parser.add_argument("--base-url")
+    parser.add_argument("--api-mode")
     parser.add_argument("--enable-toolset", action="append", dest="enabled_toolsets")
     parser.add_argument("--disable-toolset", action="append", dest="disabled_toolsets")
     parser.add_argument("--echo", action="store_true", help="Use an echo runner instead of AIAgent.")
@@ -109,6 +118,9 @@ def main(argv: list[str] | None = None) -> None:
         workspace_ids=args.workspaces or ["workspace_1", "workspace_2"],
         use_echo_runner=args.echo,
         model=args.model,
+        provider=args.provider,
+        base_url=args.base_url,
+        api_mode=args.api_mode,
         enabled_toolsets=args.enabled_toolsets,
         disabled_toolsets=args.disabled_toolsets,
     )

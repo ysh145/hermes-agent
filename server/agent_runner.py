@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import os
 from contextlib import contextmanager
-from dataclasses import dataclass
-from typing import Callable, Iterator
+from dataclasses import dataclass, field
+from typing import Any, Callable, Iterator
 
 from plugins.deepparser.tools import DeepParserToolContext
 from server.runtime_pool import AgentRuntimePool
@@ -38,14 +38,23 @@ class HermesAgentRunner:
     runtime_pool: AgentRuntimePool
     repository: object | None = None
     agent_factory: Callable[..., object] = _default_agent_factory
-    model: str = ""
+    model: str | None = None
+    provider: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    api_mode: str | None = None
     enabled_toolsets: list[str] | None = None
     disabled_toolsets: list[str] | None = None
+    _default_agent_config: dict[str, str | None] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._default_agent_config = _load_model_config()
 
     def run(self, tenant: TenantContext, message: str, session_id: str | None):
         pooled = self.runtime_pool.get(tenant)
         with pooled.semaphore:
             runtime = pooled.runtime
+            agent_config = self._effective_agent_config()
             dp_context = None
             if self.repository is not None:
                 dp_context = DeepParserToolContext(
@@ -53,11 +62,15 @@ class HermesAgentRunner:
                     paths=runtime.paths,
                     repository=self.repository,
                     env=runtime.env,
-                )
+            )
             with _patched_environ(runtime.env):
                 with _optional_deepparser_context(dp_context):
                     agent = self.agent_factory(
-                        model=self.model,
+                        model=agent_config["model"],
+                        provider=agent_config["provider"],
+                        base_url=agent_config["base_url"],
+                        api_key=agent_config["api_key"],
+                        api_mode=agent_config["api_mode"],
                         enabled_toolsets=self.enabled_toolsets,
                         disabled_toolsets=self._effective_disabled_toolsets(),
                         platform="saas",
@@ -75,7 +88,7 @@ class HermesAgentRunner:
     @staticmethod
     def _extract_final_response(result) -> str:
         if isinstance(result, dict):
-            value = result.get("final_response")
+            value = result.get("final_response") or result.get("error")
             return "" if value is None else str(value)
         return "" if result is None else str(result)
 
@@ -86,6 +99,26 @@ class HermesAgentRunner:
                 disabled.append(toolset)
         return disabled
 
+    def _effective_agent_config(self) -> dict[str, str | None]:
+        model_config = self._default_agent_config
+        provider = self.provider if self.provider is not None else model_config.get("provider")
+        api_key = self.api_key if self.api_key is not None else _api_key_for_provider(provider)
+        base_url = (
+            self.base_url
+            if self.base_url is not None
+            else _base_url_for_provider(provider) or model_config.get("base_url")
+        )
+        return {
+            "model": self.model if self.model is not None else model_config.get("model"),
+            "provider": provider,
+            "base_url": base_url,
+            "api_key": api_key,
+            "api_mode": _effective_api_mode(
+                self.api_mode if self.api_mode is not None else model_config.get("api_mode"),
+                base_url,
+            ),
+        }
+
 
 @contextmanager
 def _optional_deepparser_context(ctx: object | None) -> Iterator[None]:
@@ -94,3 +127,84 @@ def _optional_deepparser_context(ctx: object | None) -> Iterator[None]:
     else:
         with deepparser_context(ctx):
             yield
+
+
+def _load_model_config() -> dict[str, str | None]:
+    try:
+        from hermes_cli.config import load_config
+
+        config = load_config()
+    except Exception:
+        config = {}
+    model_section = config.get("model") if isinstance(config, dict) else {}
+    if not isinstance(model_section, dict):
+        model_section = {"default": model_section}
+    return {
+        "model": _clean_config_value(model_section.get("default") or model_section.get("model")),
+        "provider": _clean_config_value(model_section.get("provider")),
+        "base_url": _clean_config_value(model_section.get("base_url")),
+        "api_mode": _clean_config_value(model_section.get("api_mode")),
+    }
+
+
+def _api_key_for_provider(provider: str | None) -> str | None:
+    if not provider:
+        return None
+    try:
+        from hermes_cli.auth import PROVIDER_REGISTRY
+
+        provider_config = PROVIDER_REGISTRY.get(provider)
+        env_vars = provider_config.api_key_env_vars if provider_config else ()
+    except Exception:
+        env_vars = ()
+    for env_var in env_vars:
+        value = os.environ.get(env_var)
+        if value:
+            return value
+    return None
+
+
+def _base_url_for_provider(provider: str | None) -> str | None:
+    if not provider:
+        return None
+    try:
+        from hermes_cli.auth import get_api_key_provider_status
+
+        status = get_api_key_provider_status(provider)
+    except Exception:
+        return None
+    if not status.get("configured"):
+        return None
+    return _clean_config_value(status.get("base_url"))
+
+
+def _effective_api_mode(configured_api_mode: str | None, base_url: str | None) -> str | None:
+    valid_modes = {"chat_completions", "codex_responses", "anthropic_messages", "bedrock_converse"}
+    if configured_api_mode in valid_modes:
+        return configured_api_mode
+    detected = _detect_api_mode_for_url(base_url)
+    if detected:
+        return detected
+    if configured_api_mode == "openai_completions":
+        return "chat_completions"
+    return configured_api_mode
+
+
+def _detect_api_mode_for_url(base_url: str | None) -> str | None:
+    normalized = (base_url or "").strip().lower().rstrip("/")
+    if not normalized:
+        return None
+    if normalized.startswith("https://api.openai.com"):
+        return "codex_responses"
+    if normalized.endswith("/anthropic"):
+        return "anthropic_messages"
+    if normalized.startswith("https://api.kimi.com") and "/coding" in normalized:
+        return "anthropic_messages"
+    return None
+
+
+def _clean_config_value(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
