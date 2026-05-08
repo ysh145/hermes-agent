@@ -99,3 +99,62 @@ class PlatformRepository:
             }
             for row in rows
         ]
+
+    def create_file(
+        self,
+        *,
+        file_id: str,
+        org_id: str,
+        workspace_id: str,
+        owner_user_id: str,
+        relative_path: str,
+        content_type: str,
+        size_bytes: int,
+    ) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO files
+                (id, org_id, workspace_id, owner_user_id, relative_path, content_type, size_bytes)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (file_id, org_id, workspace_id, owner_user_id, relative_path, content_type, size_bytes),
+        )
+        self.conn.commit()
+
+    def list_files(self, org_id: str, workspace_id: str) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """
+            SELECT id, relative_path, content_type, size_bytes
+            FROM files
+            WHERE org_id = ? AND workspace_id = ?
+            ORDER BY created_at DESC
+            """,
+            (org_id, workspace_id),
+        ).fetchall()
+        return [
+            {
+                "id": row[0],
+                "relative_path": row[1],
+                "content_type": row[2],
+                "size_bytes": row[3],
+            }
+            for row in rows
+        ]
+
+    def get_file(self, org_id: str, workspace_id: str, file_id: str) -> dict[str, Any]:
+        row = self.conn.execute(
+            """
+            SELECT id, relative_path, content_type, size_bytes
+            FROM files
+            WHERE id = ? AND org_id = ? AND workspace_id = ?
+            """,
+            (file_id, org_id, workspace_id),
+        ).fetchone()
+        if row is None:
+            raise FileNotFoundError(file_id)
+        return {
+            "id": row[0],
+            "relative_path": row[1],
+            "content_type": row[2],
+            "size_bytes": row[3],
+        }

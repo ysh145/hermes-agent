@@ -4,6 +4,7 @@ from fastapi import Depends, FastAPI
 
 from server.auth import TokenAuthenticator, authorization_header
 from server.chat_api import chat_router
+from server.files_api import files_router
 from server.repositories import PlatformRepository
 
 
@@ -17,6 +18,7 @@ def create_app(
     repository: PlatformRepository,
     token_map: dict[str, str] | None = None,
     agent_runner=None,
+    runtime_pool=None,
 ) -> FastAPI:
     app = FastAPI(title="Hermes SaaS")
     authenticator = TokenAuthenticator(token_map or {})
@@ -27,6 +29,14 @@ def create_app(
             agent_runner=agent_runner or EmptyAgentRunner(),
         )
     )
+    if runtime_pool is not None:
+        app.include_router(
+            files_router(
+                repository=repository,
+                authenticator=authenticator,
+                runtime_pool=runtime_pool,
+            )
+        )
 
     @app.get("/health")
     def health() -> dict[str, str]:
