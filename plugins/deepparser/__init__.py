@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from plugins.deepparser.tools import call_dp_tool, list_workspace_files, parse_document, read_workspace_file
+from plugins.deepparser.tools import (
+    call_dp_tool,
+    list_workspace_files,
+    parse_document,
+    read_workspace_file,
+    upload_workspace_files,
+)
 from server.tool_context import get_deepparser_context
 
 
@@ -9,6 +15,69 @@ def _resolve_context(kwargs):
 
 
 def register(ctx):
+    ctx.register_tool(
+        name="deepparser_upload_workspace_files",
+        toolset="deepparser",
+        schema={
+            "name": "deepparser_upload_workspace_files",
+            "description": (
+                "Upload all files from the current SaaS workspace to a DeepParser private or shared folder. "
+                "Use this when the user asks to upload workspace files to a DeepParser server. "
+                "Pass the user's DeepParser base_url and app_key/API key directly; do not ask them to run shell commands."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "base_url": {
+                        "type": "string",
+                        "description": "DeepParser server base URL, for example https://beta.deepparser.ai.",
+                    },
+                    "app_key": {
+                        "type": "string",
+                        "description": "DeepParser API key/app key for DPCLI_APP_KEY authentication.",
+                    },
+                    "remote_folder_path": {
+                        "type": "string",
+                        "default": "/hermes",
+                        "description": "Target folder path in DeepParser, for example /hermes under private datasets.",
+                    },
+                    "private": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Whether to resolve the target folder in the private dataset space.",
+                    },
+                    "ensure_remote_folder": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Resolve the folder first; if a simple one-level path is missing, create it before upload.",
+                    },
+                    "trigger_parse": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Whether to trigger parsing after upload.",
+                    },
+                    "wait_ready": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Whether to wait until parsing/vector tasks are ready.",
+                    },
+                    "timeout_seconds": {"type": "integer", "default": 900},
+                },
+                "required": ["base_url", "app_key", "remote_folder_path"],
+            },
+        },
+        handler=lambda args, **kwargs: upload_workspace_files(
+            _resolve_context(kwargs),
+            base_url=args["base_url"],
+            app_key=args["app_key"],
+            remote_folder_path=args.get("remote_folder_path", "/hermes"),
+            private=args.get("private", True),
+            ensure_remote_folder=args.get("ensure_remote_folder", True),
+            trigger_parse=args.get("trigger_parse", True),
+            wait_ready=args.get("wait_ready", False),
+            timeout_seconds=args.get("timeout_seconds", 900),
+        ),
+    )
     ctx.register_tool(
         name="deepparser_tool",
         toolset="deepparser",

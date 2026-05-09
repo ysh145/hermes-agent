@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import uuid
@@ -63,16 +64,124 @@ def call_dp_tool(
             ensure_ascii=False,
         )
     command = [*_dp_cli_base_command(), "tool", tool_name, *_options_to_args(options or {}), "--pretty"]
-    result = subprocess.run(
+    return _run_dp_cli(ctx, command, timeout_seconds=timeout_seconds)
+
+
+def upload_workspace_files(
+    ctx: DeepParserToolContext,
+    *,
+    base_url: str,
+    app_key: str,
+    remote_folder_path: str = "/hermes",
+    private: bool = True,
+    ensure_remote_folder: bool = True,
+    trigger_parse: bool = True,
+    wait_ready: bool = False,
+    timeout_seconds: int = 900,
+) -> str:
+    files = ctx.repository.list_files(ctx.tenant.org_id, ctx.tenant.workspace_id)
+    if not files:
+        return json.dumps(
+            {
+                "success": False,
+                "error": "No files are available in the current workspace.",
+                "workspace_id": ctx.tenant.workspace_id,
+            },
+            ensure_ascii=False,
+        )
+
+    upload_id = uuid.uuid4().hex
+    staging_root = ctx.paths.resolve_for_write(f".deepparser_uploads/{upload_id}/.keep").parent
+    report_path = ctx.paths.resolve_for_write(f"deepparser/upload_reports/{upload_id}.json")
+    staged_files = []
+    used_names: set[str] = set()
+    for record in files:
+        source = ctx.paths.resolve_for_read(record["relative_path"])
+        if not source.is_file():
+            continue
+        target_name = _safe_upload_name(source.name, str(record["id"]), used_names)
+        target = staging_root / target_name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        staged_files.append(
+            {
+                "file_id": record["id"],
+                "relative_path": record["relative_path"],
+                "upload_name": target_name,
+                "size_bytes": record.get("size_bytes"),
+            }
+        )
+
+    if not staged_files:
+        return json.dumps(
+            {
+                "success": False,
+                "error": "No readable files are available in the current workspace.",
+                "workspace_id": ctx.tenant.workspace_id,
+            },
+            ensure_ascii=False,
+        )
+
+    folder_id = None
+    folder_setup = None
+    if ensure_remote_folder:
+        folder_id, folder_setup = _ensure_remote_folder(
+            ctx,
+            base_url=base_url,
+            app_key=app_key,
+            remote_folder_path=remote_folder_path,
+            private=private,
+            timeout_seconds=timeout_seconds,
+        )
+
+    command = [
+        *_dp_cli_base_command(),
+        "tool",
+        "folder_upload_tree",
+        "--base-url",
+        base_url,
+        "--app-key",
+        app_key,
+        "--source",
+        str(staging_root),
+    ]
+    if folder_id:
+        command.extend(["--folder-id", folder_id])
+    else:
+        command.extend(["--folder-path", remote_folder_path])
+    if private:
+        command.append("--private")
+    command.extend(["--report", str(report_path)])
+    if trigger_parse:
+        command.append("--trigger-parse")
+    else:
+        command.append("--no-trigger-parse")
+    if wait_ready:
+        command.append("--wait-ready")
+    command.append("--pretty")
+
+    stdout = _run_dp_cli(
+        ctx,
         command,
-        check=True,
-        capture_output=True,
-        text=True,
-        env=_dp_cli_env(ctx.env),
-        timeout=max(1, min(int(timeout_seconds or 120), 900)),
-        cwd=str(ctx.paths.root),
+        extra_env={"DPCLI_BASE_URL": base_url, "DPCLI_APP_KEY": app_key},
+        timeout_seconds=timeout_seconds,
     )
-    return result.stdout
+    parsed = _json_or_text(stdout)
+    success = not (isinstance(parsed, dict) and parsed.get("success") is False)
+    return json.dumps(
+        {
+            "success": success,
+            "workspace_id": ctx.tenant.workspace_id,
+            "remote_folder_path": remote_folder_path,
+            "remote_folder_id": folder_id,
+            "folder_setup": folder_setup,
+            "private": private,
+            "files": staged_files,
+            "report_path": str(report_path),
+            "deepparser": parsed,
+        },
+        ensure_ascii=False,
+    )
 
 
 def _dp_cli_base_command() -> list[str]:
@@ -87,6 +196,10 @@ def _dp_cli_base_command() -> list[str]:
 
 def _dp_cli_env(extra_env: dict[str, str]) -> dict[str, str]:
     env = {**os.environ, **extra_env}
+    if env.get("DEEPPARSER_BASE_URL") and not env.get("DPCLI_BASE_URL"):
+        env["DPCLI_BASE_URL"] = env["DEEPPARSER_BASE_URL"]
+    if env.get("DEEPPARSER_API_KEY") and not env.get("DPCLI_APP_KEY"):
+        env["DPCLI_APP_KEY"] = env["DEEPPARSER_API_KEY"]
     vendor_root = Path(__file__).resolve().parents[2] / "vendor" / "dp_cli"
     if vendor_root.exists() and not os.environ.get("HERMES_DP_CLI_COMMAND", "").strip():
         existing = env.get("PYTHONPATH", "")
@@ -95,6 +208,139 @@ def _dp_cli_env(extra_env: dict[str, str]) -> dict[str, str]:
             paths.append(existing)
         env["PYTHONPATH"] = os.pathsep.join(paths)
     return env
+
+
+def _run_dp_cli(
+    ctx: DeepParserToolContext,
+    command: list[str],
+    *,
+    extra_env: dict[str, str] | None = None,
+    timeout_seconds: int = 120,
+) -> str:
+    env = {**ctx.env, **(extra_env or {})}
+    try:
+        result = subprocess.run(
+            command,
+            check=True,
+            capture_output=True,
+            text=True,
+            env=_dp_cli_env(env),
+            timeout=max(1, min(int(timeout_seconds or 120), 900)),
+            cwd=str(ctx.paths.root),
+        )
+        return result.stdout
+    except subprocess.CalledProcessError as exc:
+        return json.dumps(
+            {
+                "success": False,
+                "error": "DeepParser CLI command failed.",
+                "returncode": exc.returncode,
+                "stdout": exc.output or "",
+                "stderr": exc.stderr or "",
+            },
+            ensure_ascii=False,
+        )
+
+
+def _json_or_text(value: str) -> Any:
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        return {"text": value}
+
+
+def _safe_upload_name(filename: str, file_id: str, used_names: set[str]) -> str:
+    name = Path(filename).name.strip() or f"{file_id}.bin"
+    if name not in used_names:
+        used_names.add(name)
+        return name
+    stem = Path(name).stem or file_id
+    suffix = Path(name).suffix
+    deduped = f"{stem}-{file_id}{suffix}"
+    used_names.add(deduped)
+    return deduped
+
+
+def _ensure_remote_folder(
+    ctx: DeepParserToolContext,
+    *,
+    base_url: str,
+    app_key: str,
+    remote_folder_path: str,
+    private: bool,
+    timeout_seconds: int,
+) -> tuple[str | None, Any]:
+    common = [
+        "--base-url",
+        base_url,
+        "--app-key",
+        app_key,
+    ]
+    resolve_command = [
+        *_dp_cli_base_command(),
+        "folder",
+        "resolve",
+        *common,
+        "--path",
+        remote_folder_path,
+    ]
+    if private:
+        resolve_command.append("--private")
+    resolve_command.append("--pretty")
+    resolved = _json_or_text(
+        _run_dp_cli(
+            ctx,
+            resolve_command,
+            extra_env={"DPCLI_BASE_URL": base_url, "DPCLI_APP_KEY": app_key},
+            timeout_seconds=timeout_seconds,
+        )
+    )
+    folder_id = _find_id(resolved)
+    if folder_id:
+        return folder_id, {"action": "resolved", "result": resolved}
+
+    folder_name = Path(str(remote_folder_path).strip("/")).name
+    if not folder_name or "/" in str(remote_folder_path).strip("/"):
+        return None, {"action": "resolve_failed", "result": resolved}
+
+    create_command = [
+        *_dp_cli_base_command(),
+        "folder",
+        "create",
+        *common,
+        "--name",
+        folder_name,
+    ]
+    if private:
+        create_command.append("--private")
+    create_command.append("--pretty")
+    created = _json_or_text(
+        _run_dp_cli(
+            ctx,
+            create_command,
+            extra_env={"DPCLI_BASE_URL": base_url, "DPCLI_APP_KEY": app_key},
+            timeout_seconds=timeout_seconds,
+        )
+    )
+    return _find_id(created), {"action": "created", "resolve": resolved, "result": created}
+
+
+def _find_id(value: Any) -> str | None:
+    if isinstance(value, dict):
+        for key in ("created_folder_id", "folder_id", "id"):
+            found = str(value.get(key) or "").strip()
+            if found:
+                return found
+        for item in value.values():
+            found = _find_id(item)
+            if found:
+                return found
+    if isinstance(value, list):
+        for item in value:
+            found = _find_id(item)
+            if found:
+                return found
+    return None
 
 
 def _options_to_args(options: dict[str, Any]) -> list[str]:
