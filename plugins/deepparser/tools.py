@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
+from shlex import split
+from typing import Any
 
 from server.tenant_context import TenantContext
 from server.workspace_paths import WorkspacePathResolver
@@ -15,6 +20,96 @@ class DeepParserToolContext:
     paths: WorkspacePathResolver
     repository: object
     env: dict[str, str]
+
+
+ALLOWED_DP_TOOLS = {
+    "auth_check",
+    "chat_ask",
+    "folder_ls",
+    "file_resolve",
+    "file_download",
+    "file_fetch",
+    "file_outline",
+    "file_sections",
+    "file_clauses",
+    "file_cat",
+    "file_grep",
+    "file_table_read",
+    "ask_knowledge_base",
+    "memory_retrieve",
+    "rag_scoped_retrieve",
+    "folder_upload_tree",
+    "folder_wait_ready",
+    "recover_upload_batch",
+    "bind_metadata",
+    "sync_metadata",
+}
+
+
+def call_dp_tool(
+    ctx: DeepParserToolContext,
+    *,
+    tool_name: str,
+    options: dict[str, Any] | None = None,
+    timeout_seconds: int = 120,
+) -> str:
+    if tool_name not in ALLOWED_DP_TOOLS:
+        return json.dumps(
+            {
+                "success": False,
+                "error": f"DeepParser tool is not allowed: {tool_name}",
+                "allowed_tools": sorted(ALLOWED_DP_TOOLS),
+            },
+            ensure_ascii=False,
+        )
+    command = [*_dp_cli_base_command(), "tool", tool_name, *_options_to_args(options or {}), "--pretty"]
+    result = subprocess.run(
+        command,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=_dp_cli_env(ctx.env),
+        timeout=max(1, min(int(timeout_seconds or 120), 900)),
+        cwd=str(ctx.paths.root),
+    )
+    return result.stdout
+
+
+def _dp_cli_base_command() -> list[str]:
+    override = os.environ.get("HERMES_DP_CLI_COMMAND", "").strip()
+    if override:
+        return split(override)
+    vendor_root = Path(__file__).resolve().parents[2] / "vendor" / "dp_cli"
+    if vendor_root.exists():
+        return [sys.executable, "-m", "dpcli.cli"]
+    return ["dp"]
+
+
+def _dp_cli_env(extra_env: dict[str, str]) -> dict[str, str]:
+    env = {**os.environ, **extra_env}
+    vendor_root = Path(__file__).resolve().parents[2] / "vendor" / "dp_cli"
+    if vendor_root.exists() and not os.environ.get("HERMES_DP_CLI_COMMAND", "").strip():
+        existing = env.get("PYTHONPATH", "")
+        paths = [str(vendor_root)]
+        if existing:
+            paths.append(existing)
+        env["PYTHONPATH"] = os.pathsep.join(paths)
+    return env
+
+
+def _options_to_args(options: dict[str, Any]) -> list[str]:
+    args: list[str] = []
+    for key, value in options.items():
+        flag = "--" + str(key).replace("_", "-")
+        if value is None or value is False:
+            continue
+        if value is True:
+            args.append(flag)
+            continue
+        values = value if isinstance(value, list) else [value]
+        for item in values:
+            args.extend([flag, str(item)])
+    return args
 
 
 def list_workspace_files(ctx: DeepParserToolContext) -> str:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from plugins.deepparser.tools import list_workspace_files, parse_document, read_workspace_file
+from plugins.deepparser.tools import call_dp_tool, list_workspace_files, parse_document, read_workspace_file
 from server.tool_context import get_deepparser_context
 
 
@@ -9,6 +9,56 @@ def _resolve_context(kwargs):
 
 
 def register(ctx):
+    ctx.register_tool(
+        name="deepparser_tool",
+        toolset="deepparser",
+        schema={
+            "name": "deepparser_tool",
+            "description": (
+                "Call an allowed dp_cli agent-native `dp tool` command with structured options. "
+                "Use this for DeepParser file, folder, RAG, memory, metadata, and chat workflows."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tool_name": {
+                        "type": "string",
+                        "enum": [
+                            "auth_check",
+                            "chat_ask",
+                            "folder_ls",
+                            "file_resolve",
+                            "file_download",
+                            "file_fetch",
+                            "file_outline",
+                            "file_sections",
+                            "file_clauses",
+                            "file_cat",
+                            "file_grep",
+                            "file_table_read",
+                            "ask_knowledge_base",
+                            "memory_retrieve",
+                            "rag_scoped_retrieve",
+                            "folder_upload_tree",
+                            "folder_wait_ready",
+                            "recover_upload_batch",
+                            "bind_metadata",
+                            "sync_metadata",
+                        ],
+                    },
+                    "options": {"type": "object", "default": {}},
+                    "timeout_seconds": {"type": "integer", "default": 120},
+                },
+                "required": ["tool_name"],
+            },
+        },
+        handler=lambda args, **kwargs: call_dp_tool(
+            _resolve_context(kwargs),
+            tool_name=args["tool_name"],
+            options=args.get("options", {}),
+            timeout_seconds=args.get("timeout_seconds", 120),
+        ),
+    )
     ctx.register_tool(
         name="workspace_list_files",
         toolset="deepparser",
