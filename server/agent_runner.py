@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import os
+import queue
+import threading
+import inspect
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
@@ -18,6 +21,17 @@ def _default_agent_factory(**kwargs):
     from run_agent import AIAgent
 
     return AIAgent(**kwargs)
+
+
+def _accepts_stream_callback(method: Callable[..., object]) -> bool:
+    try:
+        signature = inspect.signature(method)
+    except (TypeError, ValueError):
+        return True
+    return (
+        "stream_callback" in signature.parameters
+        or any(param.kind == inspect.Parameter.VAR_KEYWORD for param in signature.parameters.values())
+    )
 
 
 @contextmanager
@@ -52,39 +66,126 @@ class HermesAgentRunner:
         self._default_agent_config = _load_model_config()
 
     def run(self, tenant: TenantContext, message: str, session_id: str | None):
-        pooled = self.runtime_pool.get(tenant)
-        with pooled.semaphore:
-            runtime = pooled.runtime
-            agent_config = self._effective_agent_config()
-            dp_context = None
-            if self.repository is not None:
-                dp_context = DeepParserToolContext(
-                    tenant=tenant,
-                    paths=runtime.paths,
-                    repository=self.repository,
-                    env=runtime.env,
-            )
-            with _patched_environ(runtime.env):
-                with _optional_deepparser_context(dp_context):
-                    agent = self.agent_factory(
-                        model=agent_config["model"],
-                        provider=agent_config["provider"],
-                        base_url=agent_config["base_url"],
-                        api_key=agent_config["api_key"],
-                        api_mode=agent_config["api_mode"],
-                        enabled_toolsets=self._effective_enabled_toolsets(),
-                        disabled_toolsets=self._effective_disabled_toolsets(),
-                        platform="saas",
-                        session_id=session_id,
-                        skip_memory=True,
-                    )
-                    result = agent.run_conversation(
-                        user_message=message,
-                        conversation_history=None,
-                    )
-        text = self._extract_final_response(result)
-        yield {"event": "message.delta", "data": {"text": text}}
-        yield {"event": "message.complete", "data": {"text": text}}
+        events: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        message_delta_sent = False
+
+        def emit(event: str, data: dict[str, Any]) -> None:
+            events.put({"event": event, "data": data})
+
+        def thinking_callback(text: str) -> None:
+            if text:
+                emit("thinking.delta", {"text": str(text)})
+
+        def reasoning_callback(text: str) -> None:
+            if text:
+                emit("reasoning.delta", {"text": str(text)})
+
+        def stream_callback(text: str | None) -> None:
+            nonlocal message_delta_sent
+            if text:
+                message_delta_sent = True
+                emit("message.delta", {"text": str(text)})
+
+        def interim_assistant_callback(text: str, **kwargs) -> None:
+            nonlocal message_delta_sent
+            if text and not kwargs.get("already_streamed"):
+                message_delta_sent = True
+                emit("message.delta", {"text": str(text)})
+
+        def tool_gen_callback(tool_name: str) -> None:
+            emit("tool.generating", {"tool_name": str(tool_name)})
+
+        def tool_progress_callback(event_type: str, tool_name: str, preview=None, args=None, **kwargs) -> None:
+            if event_type == "tool.started":
+                emit(
+                    "tool.start",
+                    {
+                        "tool_name": str(tool_name),
+                        "preview": preview,
+                        "args": args,
+                    },
+                )
+            elif event_type == "tool.completed":
+                emit(
+                    "tool.complete",
+                    {
+                        "tool_name": str(tool_name),
+                        "duration": kwargs.get("duration"),
+                        "is_error": kwargs.get("is_error", False),
+                    },
+                )
+            elif event_type in {"reasoning.available", "_thinking"}:
+                text = preview if event_type == "_thinking" else args
+                if text:
+                    emit("reasoning.delta", {"text": str(text)})
+
+        def status_callback(kind: str, text: str) -> None:
+            if text:
+                emit("status.delta", {"kind": str(kind), "text": str(text)})
+
+        def worker() -> None:
+            try:
+                pooled = self.runtime_pool.get(tenant)
+                with pooled.semaphore:
+                    runtime = pooled.runtime
+                    agent_config = self._effective_agent_config()
+                    dp_context = None
+                    if self.repository is not None:
+                        dp_context = DeepParserToolContext(
+                            tenant=tenant,
+                            paths=runtime.paths,
+                            repository=self.repository,
+                            env=runtime.env,
+                        )
+                    with _patched_environ(runtime.env):
+                        with _optional_deepparser_context(dp_context):
+                            agent = self.agent_factory(
+                                model=agent_config["model"],
+                                provider=agent_config["provider"],
+                                base_url=agent_config["base_url"],
+                                api_key=agent_config["api_key"],
+                                api_mode=agent_config["api_mode"],
+                                enabled_toolsets=self._effective_enabled_toolsets(),
+                                disabled_toolsets=self._effective_disabled_toolsets(),
+                                platform="saas",
+                                session_id=session_id,
+                                skip_memory=True,
+                                thinking_callback=thinking_callback,
+                                reasoning_callback=reasoning_callback,
+                                stream_delta_callback=stream_callback,
+                                interim_assistant_callback=interim_assistant_callback,
+                                tool_gen_callback=tool_gen_callback,
+                                tool_progress_callback=tool_progress_callback,
+                                status_callback=status_callback,
+                            )
+                            if _accepts_stream_callback(agent.run_conversation):
+                                result = agent.run_conversation(
+                                    user_message=message,
+                                    conversation_history=None,
+                                    stream_callback=stream_callback,
+                                )
+                            else:
+                                result = agent.run_conversation(
+                                    user_message=message,
+                                    conversation_history=None,
+                                )
+                text = self._extract_final_response(result)
+                if text and not message_delta_sent:
+                    emit("message.delta", {"text": text})
+                emit("message.complete", {"text": text})
+            except Exception as exc:
+                emit("error", {"message": str(exc)})
+            finally:
+                events.put(None)
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        while True:
+            item = events.get()
+            if item is None:
+                break
+            yield item
+        thread.join(timeout=1)
 
     @staticmethod
     def _extract_final_response(result) -> str:

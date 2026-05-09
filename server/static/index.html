@@ -56,6 +56,10 @@
       #transcript {
         min-height: 300px;
       }
+      #thinking {
+        min-height: 120px;
+        color: #3f403a;
+      }
       #status,
       #files {
         min-height: 120px;
@@ -80,6 +84,7 @@
       <section class="stack">
         <textarea id="message" aria-label="Message">请总结这个 workspace 里的文件。</textarea>
         <button id="send" type="button">Send</button>
+        <pre id="thinking"></pre>
         <pre id="transcript"></pre>
       </section>
       <aside class="stack">
@@ -98,6 +103,7 @@
       const token = document.getElementById("token");
       const workspace = document.getElementById("workspace");
       const transcript = document.getElementById("transcript");
+      const thinking = document.getElementById("thinking");
       const files = document.getElementById("files");
       const status = document.getElementById("status");
 
@@ -116,12 +122,13 @@
 
       document.getElementById("send").addEventListener("click", async () => {
         transcript.textContent = "";
+        thinking.textContent = "";
         const response = await fetch(`/api/workspaces/${workspace.value}/chat`, {
           method: "POST",
           headers: Object.assign(headers(), { "Content-Type": "application/json" }),
           body: JSON.stringify({ message: document.getElementById("message").value }),
         });
-        transcript.textContent = parseSseText(await response.text());
+        await readSseStream(response, handleChatEvent);
       });
 
       document.getElementById("upload").addEventListener("click", async () => {
@@ -142,20 +149,98 @@
         status.textContent = String(error);
       });
 
-      function parseSseText(payload) {
-        const lines = payload.split(/\r?\n/);
-        const messages = [];
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          try {
-            const event = JSON.parse(line.slice(6));
-            if (event.text) messages.push(event.text);
-            if (event.message) messages.push(event.message);
-          } catch (_error) {
-            messages.push(line.slice(6));
+      async function readSseStream(response, onEvent) {
+        if (!response.body) {
+          parseSseText(await response.text(), onEvent);
+          return;
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split(/\n\n/);
+          buffer = parts.pop() || "";
+          for (const part of parts) {
+            parseSseBlock(part, onEvent);
           }
         }
-        return messages.join("\n").trim() || payload;
+        buffer += decoder.decode();
+        if (buffer.trim()) parseSseBlock(buffer, onEvent);
+      }
+
+      function parseSseText(payload, onEvent) {
+        for (const block of payload.split(/\n\n/)) {
+          parseSseBlock(block, onEvent);
+        }
+      }
+
+      function parseSseBlock(block, onEvent) {
+        const lines = block.split(/\r?\n/);
+        let eventName = "message";
+        const dataLines = [];
+        for (const line of lines) {
+          if (line.startsWith("event: ")) eventName = line.slice(7);
+          if (line.startsWith("data: ")) dataLines.push(line.slice(6));
+        }
+        if (!dataLines.length) return;
+        try {
+          onEvent(eventName, JSON.parse(dataLines.join("\n")));
+        } catch (_error) {
+          onEvent(eventName, { text: dataLines.join("\n") });
+        }
+      }
+
+      function appendLine(target, text) {
+        if (!text) return;
+        target.textContent += `${text}\n`;
+        target.scrollTop = target.scrollHeight;
+      }
+
+      function handleChatEvent(eventName, data) {
+        if (eventName === "message.delta") {
+          transcript.textContent += data.text || "";
+          transcript.scrollTop = transcript.scrollHeight;
+          return;
+        }
+        if (eventName === "message.complete") {
+          if (!transcript.textContent.trim()) transcript.textContent = data.text || "";
+          return;
+        }
+        if (eventName === "thinking.delta") {
+          appendLine(thinking, `thinking: ${data.text || ""}`);
+          return;
+        }
+        if (eventName === "reasoning.delta") {
+          appendLine(thinking, `reasoning: ${data.text || ""}`);
+          return;
+        }
+        if (eventName === "tool.generating") {
+          appendLine(thinking, `tool: preparing ${data.tool_name || ""}`);
+          return;
+        }
+        if (eventName === "tool.start") {
+          appendLine(thinking, `tool: ${data.tool_name || ""} ${data.preview || ""}`.trim());
+          return;
+        }
+        if (eventName === "tool.complete") {
+          const suffix = data.is_error ? "failed" : "done";
+          appendLine(thinking, `tool: ${data.tool_name || ""} ${suffix}`);
+          return;
+        }
+        if (eventName === "status.delta") {
+          appendLine(thinking, `${data.kind || "status"}: ${data.text || ""}`);
+          return;
+        }
+        if (eventName === "error") {
+          appendLine(thinking, `error: ${data.message || data.text || ""}`);
+          return;
+        }
+        if (data.text || data.message) {
+          appendLine(thinking, data.text || data.message);
+        }
       }
     </script>
   </body>

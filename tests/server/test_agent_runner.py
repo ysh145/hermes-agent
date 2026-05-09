@@ -1,4 +1,6 @@
 import os
+import threading
+import time
 
 from server.agent_runner import HermesAgentRunner
 from server.executors.local_profile import LocalProfileExecutor
@@ -73,6 +75,63 @@ def test_hermes_agent_runner_accepts_string_agent_response(tmp_path):
         {"event": "message.delta", "data": {"text": "plain response"}},
         {"event": "message.complete", "data": {"text": "plain response"}},
     ]
+
+
+def test_hermes_agent_runner_streams_reasoning_and_tool_events_before_completion(tmp_path):
+    started = threading.Event()
+    may_finish = threading.Event()
+
+    class StreamingAgent:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def run_conversation(self, user_message: str, conversation_history=None, stream_callback=None):
+            self.kwargs["thinking_callback"]("thinking...")
+            self.kwargs["reasoning_callback"]("checking workspace")
+            self.kwargs["tool_progress_callback"]("tool.started", "workspace_list_files", "list files", {})
+            started.set()
+            assert may_finish.wait(timeout=2)
+            self.kwargs["tool_progress_callback"](
+                "tool.completed",
+                "workspace_list_files",
+                None,
+                None,
+                duration=0.25,
+                is_error=False,
+            )
+            stream_callback("done")
+            return {"final_response": "done"}
+
+    pool = AgentRuntimePool(LocalProfileExecutor(tmp_path))
+    runner = HermesAgentRunner(runtime_pool=pool, agent_factory=lambda **kwargs: StreamingAgent(**kwargs))
+    tenant = TenantContext("org_1", "workspace_1", "user_1", TenantRole.ADMIN)
+
+    events = runner.run(tenant, "hello", None)
+    first = next(events)
+    assert started.is_set()
+    may_finish.set()
+    rest = list(events)
+
+    assert first == {"event": "thinking.delta", "data": {"text": "thinking..."}}
+    assert {"event": "reasoning.delta", "data": {"text": "checking workspace"}} in rest
+    assert {
+        "event": "tool.start",
+        "data": {
+            "tool_name": "workspace_list_files",
+            "preview": "list files",
+            "args": {},
+        },
+    } in rest
+    assert {
+        "event": "tool.complete",
+        "data": {
+            "tool_name": "workspace_list_files",
+            "duration": 0.25,
+            "is_error": False,
+        },
+    } in rest
+    assert {"event": "message.delta", "data": {"text": "done"}} in rest
+    assert {"event": "message.complete", "data": {"text": "done"}} in rest
 
 
 def test_hermes_agent_runner_sets_deepparser_context_when_repository_is_available(tmp_path):
