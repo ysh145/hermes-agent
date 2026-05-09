@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+from agent.display import _detect_tool_failure
 from plugins.deepparser import register
 from plugins.deepparser.tools import (
     DeepParserToolContext,
@@ -272,11 +273,13 @@ def test_upload_workspace_files_uses_workspace_files_and_dpcli_runtime(tmp_path,
     )
 
     assert result["success"] is True
+    assert _detect_tool_failure("deepparser_upload_workspace_files", json.dumps(result, ensure_ascii=False))[0] is False
     assert result["remote_folder_id"] == "folder_1"
     assert result["files"][0]["file_id"] == "file_1"
     assert calls[0]["command"][3:5] == ["folder", "resolve"]
-    assert calls[1]["command"][3:5] == ["folder", "create"]
-    command = calls[2]["command"]
+    assert calls[1]["command"][3:5] == ["folder", "resolve"]
+    assert calls[2]["command"][3:5] == ["folder", "create"]
+    command = calls[3]["command"]
     assert command[:4] == [command[0], "-m", "dpcli.cli", "tool"]
     assert command[4:] == [
         "folder_upload_tree",
@@ -295,8 +298,8 @@ def test_upload_workspace_files_uses_workspace_files_and_dpcli_runtime(tmp_path,
         "--wait-ready",
         "--pretty",
     ]
-    assert calls[2]["env"]["DPCLI_BASE_URL"] == "https://beta.deepparser.ai"
-    assert calls[2]["env"]["DPCLI_APP_KEY"] == "secret"
+    assert calls[3]["env"]["DPCLI_BASE_URL"] == "https://beta.deepparser.ai"
+    assert calls[3]["env"]["DPCLI_APP_KEY"] == "secret"
 
 
 def test_registered_upload_workspace_files_handler_uses_request_context(tmp_path, monkeypatch):
@@ -336,6 +339,44 @@ def test_registered_upload_workspace_files_handler_uses_request_context(tmp_path
         )
 
     assert result["success"] is True
+
+
+def test_upload_workspace_files_resolves_existing_folder_by_name_after_path_miss(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    (workspace / "uploads").mkdir(parents=True)
+    (workspace / "uploads" / "input.txt").write_text("hello", encoding="utf-8")
+    calls = []
+
+    def fake_run(command, check, capture_output, text, env, timeout, cwd):
+        calls.append(command)
+        if command[3:5] == ["folder", "resolve"] and "--path" in command:
+            return type("Result", (), {"stdout": '{"success": false, "error": "not found"}', "stderr": ""})()
+        if command[3:5] == ["folder", "resolve"] and "--name" in command:
+            return type("Result", (), {"stdout": '{"ok": true, "response": {"id": "folder_by_name"}}', "stderr": ""})()
+        return type("Result", (), {"stdout": '{"ok": true, "result": {"uploaded_count": 1}}', "stderr": ""})()
+
+    monkeypatch.setattr("plugins.deepparser.tools.subprocess.run", fake_run)
+    ctx = DeepParserToolContext(
+        tenant=TenantContext("org_1", "workspace_1", "user_1", TenantRole.MEMBER),
+        paths=WorkspacePathResolver(workspace),
+        repository=FakeRepository(),
+        env={},
+    )
+
+    result = json.loads(
+        upload_workspace_files(
+            ctx,
+            base_url="https://beta.deepparser.ai",
+            app_key="secret",
+            remote_folder_path="/hermes",
+            private=True,
+        )
+    )
+
+    assert result["remote_folder_id"] == "folder_by_name"
+    assert not any(command[3:5] == ["folder", "create"] for command in calls)
+    upload_command = calls[-1]
+    assert upload_command[upload_command.index("--folder-id") + 1] == "folder_by_name"
 
 
 def test_registered_handler_uses_request_scoped_deepparser_context(tmp_path, monkeypatch):

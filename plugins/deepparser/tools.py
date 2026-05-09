@@ -168,6 +168,7 @@ def upload_workspace_files(
     )
     parsed = _json_or_text(stdout)
     success = not (isinstance(parsed, dict) and parsed.get("success") is False)
+    deepparser_result = parsed if not success else _summarize_successful_upload(parsed)
     return json.dumps(
         {
             "success": success,
@@ -178,7 +179,7 @@ def upload_workspace_files(
             "private": private,
             "files": staged_files,
             "report_path": str(report_path),
-            "deepparser": parsed,
+            "deepparser": deepparser_result,
         },
         ensure_ascii=False,
     )
@@ -249,6 +250,18 @@ def _json_or_text(value: str) -> Any:
         return {"text": value}
 
 
+def _summarize_successful_upload(value: Any) -> dict[str, Any]:
+    result = value.get("result") if isinstance(value, dict) else None
+    if not isinstance(result, dict):
+        result = {}
+    return {
+        "ok": True,
+        "uploaded_count": result.get("uploaded_count"),
+        "skipped_count": result.get("skipped_count"),
+        "report_path": result.get("report_path"),
+    }
+
+
 def _safe_upload_name(filename: str, file_id: str, used_names: set[str]) -> str:
     name = Path(filename).name.strip() or f"{file_id}.bin"
     if name not in used_names:
@@ -297,11 +310,34 @@ def _ensure_remote_folder(
     )
     folder_id = _find_id(resolved)
     if folder_id:
-        return folder_id, {"action": "resolved", "result": resolved}
+        return folder_id, {"action": "resolved", "folder_id": folder_id}
 
     folder_name = Path(str(remote_folder_path).strip("/")).name
     if not folder_name or "/" in str(remote_folder_path).strip("/"):
-        return None, {"action": "resolve_failed", "result": resolved}
+        return None, {"action": "not_created", "resolve_status": "not_found_or_ambiguous"}
+
+    name_resolve_command = [
+        *_dp_cli_base_command(),
+        "folder",
+        "resolve",
+        *common,
+        "--name",
+        folder_name,
+    ]
+    if private:
+        name_resolve_command.append("--private")
+    name_resolve_command.append("--pretty")
+    resolved_by_name = _json_or_text(
+        _run_dp_cli(
+            ctx,
+            name_resolve_command,
+            extra_env={"DPCLI_BASE_URL": base_url, "DPCLI_APP_KEY": app_key},
+            timeout_seconds=timeout_seconds,
+        )
+    )
+    folder_id = _find_id(resolved_by_name)
+    if folder_id:
+        return folder_id, {"action": "resolved_by_name", "folder_id": folder_id}
 
     create_command = [
         *_dp_cli_base_command(),
@@ -322,7 +358,12 @@ def _ensure_remote_folder(
             timeout_seconds=timeout_seconds,
         )
     )
-    return _find_id(created), {"action": "created", "resolve": resolved, "result": created}
+    created_folder_id = _find_id(created)
+    return created_folder_id, {
+        "action": "created",
+        "resolve_status": "not_found",
+        "folder_id": created_folder_id,
+    }
 
 
 def _find_id(value: Any) -> str | None:
