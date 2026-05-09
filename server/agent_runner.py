@@ -10,7 +10,7 @@ from server.runtime_pool import AgentRuntimePool
 from server.tenant_context import TenantContext
 from server.tool_context import deepparser_context
 
-DEFAULT_ENABLED_TOOLSETS = ("deepparser", "clarify")
+DEFAULT_ENABLED_TOOLSETS = ("deepparser",)
 DEFAULT_DISABLED_TOOLSETS = ("terminal", "file", "code_execution", "delegation")
 
 

@@ -7,7 +7,7 @@ from server.tenant_context import TenantContext, TenantRole
 from server.tool_context import get_deepparser_context
 
 EXPECTED_DEFAULT_DISABLED_TOOLSETS = ["terminal", "file", "code_execution", "delegation"]
-EXPECTED_DEFAULT_ENABLED_TOOLSETS = ["deepparser", "clarify"]
+EXPECTED_DEFAULT_ENABLED_TOOLSETS = ["deepparser"]
 
 
 class FakeAgent:
