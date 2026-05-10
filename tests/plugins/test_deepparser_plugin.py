@@ -1,7 +1,9 @@
 import json
+import zipfile
 from pathlib import Path
 
 from agent.display import _detect_tool_failure
+from model_tools import get_tool_definitions
 from plugins.deepparser import register
 from plugins.deepparser.tools import (
     DeepParserToolContext,
@@ -119,7 +121,58 @@ def test_read_workspace_file_reads_only_repository_file_id(tmp_path):
         "size_bytes": 5,
         "text": "hello",
         "truncated": True,
+        "extracted": False,
     }
+
+
+def test_read_workspace_file_extracts_docx_text(tmp_path):
+    class DocxRepository(FakeRepository):
+        def get_file(self, org_id, workspace_id, file_id):
+            record = super().get_file(org_id, workspace_id, file_id)
+            return record | {
+                "relative_path": "uploads/input.docx",
+                "content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            }
+
+    workspace = tmp_path / "workspace"
+    (workspace / "uploads").mkdir(parents=True)
+    with zipfile.ZipFile(workspace / "uploads" / "input.docx", "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                "<w:body><w:p><w:r><w:t>项目推进计划</w:t></w:r></w:p>"
+                "<w:p><w:r><w:t>下周完成知识库升级</w:t></w:r></w:p></w:body></w:document>"
+            ),
+        )
+    ctx = DeepParserToolContext(
+        tenant=TenantContext("org_1", "workspace_1", "user_1", TenantRole.MEMBER),
+        paths=WorkspacePathResolver(workspace),
+        repository=DocxRepository(),
+        env={},
+    )
+
+    result = json.loads(read_workspace_file(ctx, file_id="file_1"))
+
+    assert result["success"] is True
+    assert result["text"] == "项目推进计划\n下周完成知识库升级"
+    assert result["truncated"] is False
+    assert result["extracted"] is True
+
+
+def test_deepparser_toolset_excludes_broken_local_parse_tool():
+    names = [
+        tool["function"]["name"]
+        for tool in get_tool_definitions(
+            enabled_toolsets=["deepparser"],
+            disabled_toolsets=["terminal", "file", "code_execution", "delegation"],
+            quiet_mode=True,
+        )
+    ]
+
+    assert "workspace_read_file" in names
+    assert "deepparser_parse_document" not in names
 
 
 def test_call_dp_tool_uses_vendored_cli_and_structured_args(tmp_path, monkeypatch):
@@ -377,42 +430,6 @@ def test_upload_workspace_files_resolves_existing_folder_by_name_after_path_miss
     assert not any(command[3:5] == ["folder", "create"] for command in calls)
     upload_command = calls[-1]
     assert upload_command[upload_command.index("--folder-id") + 1] == "folder_by_name"
-
-
-def test_registered_handler_uses_request_scoped_deepparser_context(tmp_path, monkeypatch):
-    workspace = tmp_path / "workspace"
-    (workspace / "uploads").mkdir(parents=True)
-    (workspace / "uploads" / "input.txt").write_text("hello", encoding="utf-8")
-
-    def fake_run(command, check, capture_output, text, env):
-        output = Path(command[-1])
-        output.write_text('{"text":"hello"}', encoding="utf-8")
-        return type("Result", (), {"stdout": "ok", "stderr": ""})()
-
-    class FakePluginContext:
-        def register_tool(self, **kwargs):
-            self.handler = kwargs["handler"]
-
-    monkeypatch.setattr("plugins.deepparser.tools.subprocess.run", fake_run)
-    plugin_ctx = FakePluginContext()
-    register(plugin_ctx)
-    repo = FakeRepository()
-    ctx = DeepParserToolContext(
-        tenant=TenantContext("org_1", "workspace_1", "user_1", TenantRole.MEMBER),
-        paths=WorkspacePathResolver(workspace),
-        repository=repo,
-        env={"DP_API_KEY": "secret"},
-    )
-
-    with deepparser_context(ctx):
-        result = json.loads(
-            plugin_ctx.handler(
-                {"file_id": "file_1", "mode": "layout", "output_format": "json"},
-            )
-        )
-
-    assert result["success"] is True
-    assert repo.created_file["workspace_id"] == "workspace_1"
 
 
 def test_registered_workspace_list_files_handler_uses_request_context(tmp_path):

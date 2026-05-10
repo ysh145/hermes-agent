@@ -6,10 +6,12 @@ import shutil
 import subprocess
 import sys
 import uuid
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from shlex import split
 from typing import Any
+from xml.etree import ElementTree
 
 from server.tenant_context import TenantContext
 from server.workspace_paths import WorkspacePathResolver
@@ -415,7 +417,7 @@ def read_workspace_file(ctx: DeepParserToolContext, *, file_id: str, max_chars: 
     record = ctx.repository.get_file(ctx.tenant.org_id, ctx.tenant.workspace_id, file_id)
     path = ctx.paths.resolve_for_read(record["relative_path"])
     limit = max(1, min(int(max_chars or 20000), 100000))
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text, extracted = _read_workspace_text(path)
     truncated = len(text) > limit
     return json.dumps(
         {
@@ -426,9 +428,33 @@ def read_workspace_file(ctx: DeepParserToolContext, *, file_id: str, max_chars: 
             "size_bytes": record["size_bytes"],
             "text": text[:limit],
             "truncated": truncated,
+            "extracted": extracted,
         },
         ensure_ascii=False,
     )
+
+
+def _read_workspace_text(path: Path) -> tuple[str, bool]:
+    if path.suffix.lower() == ".docx":
+        return _extract_docx_text(path), True
+    return path.read_text(encoding="utf-8", errors="replace"), False
+
+
+def _extract_docx_text(path: Path) -> str:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            xml_bytes = archive.read("word/document.xml")
+    except (KeyError, zipfile.BadZipFile):
+        return path.read_text(encoding="utf-8", errors="replace")
+    root = ElementTree.fromstring(xml_bytes)
+    namespace = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    paragraphs: list[str] = []
+    for paragraph in root.iter(f"{namespace}p"):
+        parts = [node.text or "" for node in paragraph.iter(f"{namespace}t")]
+        text = "".join(parts).strip()
+        if text:
+            paragraphs.append(text)
+    return "\n".join(paragraphs)
 
 
 def parse_document(
