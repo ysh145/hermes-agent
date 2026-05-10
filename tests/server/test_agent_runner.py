@@ -1,4 +1,5 @@
 import os
+import json
 import threading
 import time
 
@@ -162,6 +163,61 @@ def test_hermes_agent_runner_sets_deepparser_context_when_repository_is_availabl
     assert seen["tenant"] == tenant
     assert seen["repository"] is repository
     assert str(seen["workspace_root"]).endswith("workspace")
+
+
+def test_hermes_agent_runner_directly_handles_deepparser_upload_intent(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_upload(ctx, **kwargs):
+        captured["tenant"] = ctx.tenant
+        captured["kwargs"] = kwargs
+        return json.dumps(
+            {
+                "success": True,
+                "remote_folder_path": kwargs["remote_folder_path"],
+                "remote_folder_id": "folder_1",
+                "files": [{"relative_path": "uploads/input.docx", "upload_name": "input.docx"}],
+                "deepparser": {"ok": True, "uploaded_count": 1},
+            },
+            ensure_ascii=False,
+        )
+
+    class ShouldNotRunAgent:
+        def __init__(self, **kwargs):
+            raise AssertionError("agent should not be created for direct DeepParser upload intent")
+
+    monkeypatch.setattr("server.agent_runner.upload_workspace_files", fake_upload)
+    pool = AgentRuntimePool(LocalProfileExecutor(tmp_path))
+    runner = HermesAgentRunner(
+        runtime_pool=pool,
+        repository=object(),
+        agent_factory=lambda **kwargs: ShouldNotRunAgent(**kwargs),
+    )
+    tenant = TenantContext("org_1", "workspace_1", "user_1", TenantRole.ADMIN)
+
+    events = list(
+        runner.run(
+            tenant,
+            "上传 workspace 文件到 dp 服务器 https://beta.deepparser.ai，API key: abc123，私人数据集 /hermes 文件夹",
+            None,
+        )
+    )
+
+    assert captured["tenant"] == tenant
+    assert captured["kwargs"] == {
+        "base_url": "https://beta.deepparser.ai",
+        "app_key": "abc123",
+        "remote_folder_path": "/hermes",
+        "private": True,
+        "trigger_parse": True,
+        "wait_ready": False,
+        "timeout_seconds": 900,
+    }
+    assert events[0]["event"] == "tool.start"
+    assert events[0]["data"]["tool_name"] == "deepparser_upload_workspace_files"
+    assert {"event": "tool.complete", "data": {"tool_name": "deepparser_upload_workspace_files", "duration": None, "is_error": False}} in events
+    assert events[-1]["event"] == "message.complete"
+    assert "已上传 1 个文件" in events[-1]["data"]["text"]
 
 
 def test_hermes_agent_runner_merges_required_disabled_toolsets(tmp_path):

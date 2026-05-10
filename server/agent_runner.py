@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import json
 import os
 import queue
+import re
 import threading
 import inspect
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
 
-from plugins.deepparser.tools import DeepParserToolContext
+from plugins.deepparser.tools import DeepParserToolContext, upload_workspace_files
 from server.runtime_pool import AgentRuntimePool
 from server.tenant_context import TenantContext
 from server.tool_context import deepparser_context
@@ -32,6 +34,59 @@ def _accepts_stream_callback(method: Callable[..., object]) -> bool:
         "stream_callback" in signature.parameters
         or any(param.kind == inspect.Parameter.VAR_KEYWORD for param in signature.parameters.values())
     )
+
+
+def _parse_deepparser_upload_request(message: str) -> dict[str, Any] | None:
+    text = str(message or "")
+    lower = text.lower()
+    if "上传" not in text:
+        return None
+    if not any(marker in lower for marker in ("deepparser", "deep parser", "dp服务器", "dp 服务", "dp ")):
+        return None
+    base_url_match = re.search(r"https?://[^\s，,。；;）)]+", text)
+    key_match = re.search(
+        r"(?:api\s*key|apikey|app[_\s-]*key|key|密钥|api\s*密钥)\s*[：:=]\s*([A-Za-z0-9._-]+)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not base_url_match or not key_match:
+        return None
+    folder_path = "/hermes"
+    folder_match = re.search(r"(/[A-Za-z0-9._\-/\u4e00-\u9fff]+)", text)
+    if folder_match and not folder_match.group(1).startswith("//"):
+        folder_path = folder_match.group(1).rstrip("，,。；;") or "/hermes"
+    return {
+        "base_url": base_url_match.group(0).rstrip("/"),
+        "app_key": key_match.group(1),
+        "remote_folder_path": folder_path,
+        "private": "私人" in text or "private" in lower,
+    }
+
+
+def _json_loads_dict(value: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return {"success": False, "error": value}
+    return parsed if isinstance(parsed, dict) else {"success": False, "error": str(parsed)}
+
+
+def _format_deepparser_upload_result(data: dict[str, Any]) -> str:
+    if not data.get("success"):
+        detail = data.get("error") or data.get("stderr") or data.get("deepparser") or "未知错误"
+        return f"上传失败：{detail}"
+    files = data.get("files") if isinstance(data.get("files"), list) else []
+    uploaded_count = len(files)
+    deepparser = data.get("deepparser") if isinstance(data.get("deepparser"), dict) else {}
+    if isinstance(deepparser.get("uploaded_count"), int):
+        uploaded_count = deepparser["uploaded_count"]
+    names = [item.get("relative_path") or item.get("upload_name") for item in files if isinstance(item, dict)]
+    names_text = "\n".join(f"- {name}" for name in names if name)
+    folder = data.get("remote_folder_path") or "/hermes"
+    folder_id = data.get("remote_folder_id") or ""
+    suffix = f"\n远端文件夹 ID：{folder_id}" if folder_id else ""
+    files_suffix = f"\n文件：\n{names_text}" if names_text else ""
+    return f"已上传 {uploaded_count} 个文件到 DeepParser 私人数据集 {folder}。{suffix}{files_suffix}"
 
 
 @contextmanager
@@ -137,8 +192,47 @@ class HermesAgentRunner:
                             repository=self.repository,
                             env=runtime.env,
                         )
+                    upload_request = _parse_deepparser_upload_request(message)
                     with _patched_environ(runtime.env):
                         with _optional_deepparser_context(dp_context):
+                            if upload_request and dp_context is not None:
+                                emit(
+                                    "tool.start",
+                                    {
+                                        "tool_name": "deepparser_upload_workspace_files",
+                                        "preview": upload_request["remote_folder_path"],
+                                        "args": {
+                                            "base_url": upload_request["base_url"],
+                                            "remote_folder_path": upload_request["remote_folder_path"],
+                                            "private": upload_request["private"],
+                                        },
+                                    },
+                                )
+                                raw = upload_workspace_files(
+                                    dp_context,
+                                    base_url=upload_request["base_url"],
+                                    app_key=upload_request["app_key"],
+                                    remote_folder_path=upload_request["remote_folder_path"],
+                                    private=upload_request["private"],
+                                    trigger_parse=True,
+                                    wait_ready=False,
+                                    timeout_seconds=900,
+                                )
+                                data = _json_loads_dict(raw)
+                                success = bool(data.get("success"))
+                                emit(
+                                    "tool.complete",
+                                    {
+                                        "tool_name": "deepparser_upload_workspace_files",
+                                        "duration": None,
+                                        "is_error": not success,
+                                    },
+                                )
+                                text = _format_deepparser_upload_result(data)
+                                if text:
+                                    emit("message.delta", {"text": text})
+                                emit("message.complete", {"text": text})
+                                return
                             agent = self.agent_factory(
                                 model=agent_config["model"],
                                 provider=agent_config["provider"],
