@@ -135,6 +135,24 @@ def upload_workspace_files(
             private=private,
             timeout_seconds=timeout_seconds,
         )
+        if not folder_id:
+            return json.dumps(
+                {
+                    "success": False,
+                    "error": "Could not resolve or create the DeepParser target folder.",
+                    "workspace_id": ctx.tenant.workspace_id,
+                    "remote_folder_path": remote_folder_path,
+                    "remote_folder_id": None,
+                    "folder_setup": folder_setup,
+                    "private": private,
+                    "files": staged_files,
+                    "deepparser": {
+                        "ok": False,
+                        "error": "Target folder has no verified folder_id; upload was not attempted.",
+                    },
+                },
+                ensure_ascii=False,
+            )
 
     command = [
         *_dp_cli_base_command(),
@@ -169,8 +187,7 @@ def upload_workspace_files(
         timeout_seconds=timeout_seconds,
     )
     parsed = _json_or_text(stdout)
-    success = not (isinstance(parsed, dict) and parsed.get("success") is False)
-    deepparser_result = parsed if not success else _summarize_successful_upload(parsed)
+    success, deepparser_result = _summarize_upload_result(parsed, report_path)
     return json.dumps(
         {
             "success": success,
@@ -253,15 +270,84 @@ def _json_or_text(value: str) -> Any:
 
 
 def _summarize_successful_upload(value: Any) -> dict[str, Any]:
-    result = value.get("result") if isinstance(value, dict) else None
+    success, summary = _summarize_upload_result(value, None)
+    if success:
+        return summary
+    return {"ok": False, "error": summary.get("error"), "raw": summary.get("raw")}
+
+
+def _summarize_upload_result(value: Any, expected_report_path: Path | None) -> tuple[bool, dict[str, Any]]:
+    if not isinstance(value, dict):
+        return False, {
+            "ok": False,
+            "error": "DeepParser CLI did not return JSON upload status.",
+            "raw": value,
+        }
+    if value.get("success") is False or value.get("ok") is False:
+        return False, {"ok": False, "error": value.get("error") or "DeepParser upload failed.", "raw": value}
+
+    result = value.get("result")
+    if not isinstance(result, dict):
+        result = value.get("response")
     if not isinstance(result, dict):
         result = {}
-    return {
+
+    uploaded_count = _optional_int(result.get("uploaded_count"))
+    skipped_count = _optional_int(result.get("skipped_count"))
+    failed_count = _optional_int(result.get("failed_count")) or 0
+    report_path = result.get("report_path") or (str(expected_report_path) if expected_report_path else None)
+    report_exists = bool(report_path and Path(str(report_path)).exists())
+
+    if failed_count > 0:
+        return False, {
+            "ok": False,
+            "error": f"DeepParser upload reported {failed_count} failed file(s).",
+            "uploaded_count": uploaded_count,
+            "skipped_count": skipped_count,
+            "failed_count": failed_count,
+            "report_path": report_path,
+            "report_exists": report_exists,
+            "raw": value,
+        }
+    if uploaded_count is None and skipped_count is None:
+        return False, {
+            "ok": False,
+            "error": "DeepParser CLI did not report uploaded/skipped counts; upload cannot be verified.",
+            "uploaded_count": uploaded_count,
+            "skipped_count": skipped_count,
+            "failed_count": failed_count,
+            "report_path": report_path,
+            "report_exists": report_exists,
+            "raw": value,
+        }
+    if (uploaded_count or 0) + (skipped_count or 0) <= 0:
+        return False, {
+            "ok": False,
+            "error": "DeepParser upload completed without uploading or skipping any files.",
+            "uploaded_count": uploaded_count,
+            "skipped_count": skipped_count,
+            "failed_count": failed_count,
+            "report_path": report_path,
+            "report_exists": report_exists,
+            "raw": value,
+        }
+    return True, {
         "ok": True,
-        "uploaded_count": result.get("uploaded_count"),
-        "skipped_count": result.get("skipped_count"),
-        "report_path": result.get("report_path"),
+        "uploaded_count": uploaded_count,
+        "skipped_count": skipped_count,
+        "failed_count": failed_count,
+        "report_path": report_path,
+        "report_exists": report_exists,
     }
+
+
+def _optional_int(value: Any) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _safe_upload_name(filename: str, file_id: str, used_names: set[str]) -> str:
@@ -361,11 +447,34 @@ def _ensure_remote_folder(
         )
     )
     created_folder_id = _find_id(created)
+    if not created_folder_id:
+        return None, {
+            "action": "create_failed",
+            "resolve_status": "not_found",
+            "error": _extract_error(created) or "DeepParser folder create did not return a folder id.",
+        }
     return created_folder_id, {
         "action": "created",
         "resolve_status": "not_found",
         "folder_id": created_folder_id,
     }
+
+
+def _extract_error(value: Any) -> str | None:
+    if isinstance(value, dict):
+        error = value.get("error")
+        if isinstance(error, str) and error.strip():
+            return error.strip()
+        for item in value.values():
+            found = _extract_error(item)
+            if found:
+                return found
+    if isinstance(value, list):
+        for item in value:
+            found = _extract_error(item)
+            if found:
+                return found
+    return None
 
 
 def _find_id(value: Any) -> str | None:

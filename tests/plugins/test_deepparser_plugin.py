@@ -355,13 +355,86 @@ def test_upload_workspace_files_uses_workspace_files_and_dpcli_runtime(tmp_path,
     assert calls[3]["env"]["DPCLI_APP_KEY"] == "secret"
 
 
+def test_upload_workspace_files_rejects_unverifiable_dpcli_success(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    (workspace / "uploads").mkdir(parents=True)
+    (workspace / "uploads" / "input.txt").write_text("hello", encoding="utf-8")
+
+    def fake_run(command, check, capture_output, text, env, timeout, cwd):
+        if command[3:5] == ["folder", "resolve"]:
+            return type("Result", (), {"stdout": '{"ok": true, "response": {"id": "folder_1"}}', "stderr": ""})()
+        return type("Result", (), {"stdout": '{"ok": true, "result": {"report_path": null}}', "stderr": ""})()
+
+    monkeypatch.setattr("plugins.deepparser.tools.subprocess.run", fake_run)
+    ctx = DeepParserToolContext(
+        tenant=TenantContext("org_1", "workspace_1", "user_1", TenantRole.MEMBER),
+        paths=WorkspacePathResolver(workspace),
+        repository=FakeRepository(),
+        env={},
+    )
+
+    result = json.loads(
+        upload_workspace_files(
+            ctx,
+            base_url="https://beta.deepparser.ai",
+            app_key="secret",
+            remote_folder_path="/hermes",
+            private=True,
+        )
+    )
+
+    assert result["success"] is False
+    assert "cannot be verified" in result["deepparser"]["error"]
+    assert _detect_tool_failure("deepparser_upload_workspace_files", json.dumps(result, ensure_ascii=False))[0] is True
+
+
+def test_upload_workspace_files_stops_when_folder_create_has_no_id(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    (workspace / "uploads").mkdir(parents=True)
+    (workspace / "uploads" / "input.txt").write_text("hello", encoding="utf-8")
+
+    def fake_run(command, check, capture_output, text, env, timeout, cwd):
+        if command[3:5] == ["folder", "resolve"]:
+            return type("Result", (), {"stdout": '{"success": false, "error": "not found"}', "stderr": ""})()
+        if command[3:5] == ["folder", "create"]:
+            return type("Result", (), {"stdout": '{"ok": false, "error": "HTTP 404"}', "stderr": ""})()
+        raise AssertionError("upload should not run without a verified folder_id")
+
+    monkeypatch.setattr("plugins.deepparser.tools.subprocess.run", fake_run)
+    ctx = DeepParserToolContext(
+        tenant=TenantContext("org_1", "workspace_1", "user_1", TenantRole.MEMBER),
+        paths=WorkspacePathResolver(workspace),
+        repository=FakeRepository(),
+        env={},
+    )
+
+    result = json.loads(
+        upload_workspace_files(
+            ctx,
+            base_url="https://beta.deepparser.ai",
+            app_key="secret",
+            remote_folder_path="/hermes",
+            private=True,
+        )
+    )
+
+    assert result["success"] is False
+    assert result["remote_folder_id"] is None
+    assert result["folder_setup"]["action"] == "create_failed"
+    assert "folder_id" in result["deepparser"]["error"]
+
+
 def test_registered_upload_workspace_files_handler_uses_request_context(tmp_path, monkeypatch):
     workspace = tmp_path / "workspace"
     (workspace / "uploads").mkdir(parents=True)
     (workspace / "uploads" / "input.txt").write_text("hello", encoding="utf-8")
 
     def fake_run(command, check, capture_output, text, env, timeout, cwd):
-        return type("Result", (), {"stdout": '{"ok": true}', "stderr": ""})()
+        if "--report" in command:
+            report = Path(command[command.index("--report") + 1])
+            report.write_text('{"uploaded_count":1}', encoding="utf-8")
+            return type("Result", (), {"stdout": '{"ok": true, "result": {"uploaded_count": 1}}', "stderr": ""})()
+        return type("Result", (), {"stdout": '{"ok": true, "response": {"id": "folder_1"}}', "stderr": ""})()
 
     class FakePluginContext:
         def __init__(self):
