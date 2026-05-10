@@ -5,7 +5,6 @@ import os
 import queue
 import re
 import threading
-import inspect
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
@@ -23,17 +22,6 @@ def _default_agent_factory(**kwargs):
     from run_agent import AIAgent
 
     return AIAgent(**kwargs)
-
-
-def _accepts_stream_callback(method: Callable[..., object]) -> bool:
-    try:
-        signature = inspect.signature(method)
-    except (TypeError, ValueError):
-        return True
-    return (
-        "stream_callback" in signature.parameters
-        or any(param.kind == inspect.Parameter.VAR_KEYWORD for param in signature.parameters.values())
-    )
 
 
 def _parse_deepparser_upload_request(message: str) -> dict[str, Any] | None:
@@ -252,17 +240,10 @@ class HermesAgentRunner:
                                 tool_progress_callback=tool_progress_callback,
                                 status_callback=status_callback,
                             )
-                            if _accepts_stream_callback(agent.run_conversation):
-                                result = agent.run_conversation(
-                                    user_message=message,
-                                    conversation_history=None,
-                                    stream_callback=stream_callback,
-                                )
-                            else:
-                                result = agent.run_conversation(
-                                    user_message=message,
-                                    conversation_history=None,
-                                )
+                            result = agent.run_conversation(
+                                user_message=message,
+                                conversation_history=None,
+                            )
                 text = self._extract_final_response(result)
                 if text and not message_delta_sent:
                     emit("message.delta", {"text": text})

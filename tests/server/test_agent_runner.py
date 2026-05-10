@@ -85,8 +85,10 @@ def test_hermes_agent_runner_streams_reasoning_and_tool_events_before_completion
     class StreamingAgent:
         def __init__(self, **kwargs):
             self.kwargs = kwargs
+            self.run_stream_callback = None
 
         def run_conversation(self, user_message: str, conversation_history=None, stream_callback=None):
+            self.run_stream_callback = stream_callback
             self.kwargs["thinking_callback"]("thinking...")
             self.kwargs["reasoning_callback"]("checking workspace")
             self.kwargs["tool_progress_callback"]("tool.started", "workspace_list_files", "list files", {})
@@ -100,11 +102,18 @@ def test_hermes_agent_runner_streams_reasoning_and_tool_events_before_completion
                 duration=0.25,
                 is_error=False,
             )
-            stream_callback("done")
+            self.kwargs["stream_delta_callback"]("done")
             return {"final_response": "done"}
 
     pool = AgentRuntimePool(LocalProfileExecutor(tmp_path))
-    runner = HermesAgentRunner(runtime_pool=pool, agent_factory=lambda **kwargs: StreamingAgent(**kwargs))
+    created = []
+
+    def factory(**kwargs):
+        agent = StreamingAgent(**kwargs)
+        created.append(agent)
+        return agent
+
+    runner = HermesAgentRunner(runtime_pool=pool, agent_factory=factory)
     tenant = TenantContext("org_1", "workspace_1", "user_1", TenantRole.ADMIN)
 
     events = runner.run(tenant, "hello", None)
@@ -133,6 +142,7 @@ def test_hermes_agent_runner_streams_reasoning_and_tool_events_before_completion
     } in rest
     assert {"event": "message.delta", "data": {"text": "done"}} in rest
     assert {"event": "message.complete", "data": {"text": "done"}} in rest
+    assert created[0].run_stream_callback is None
 
 
 def test_hermes_agent_runner_sets_deepparser_context_when_repository_is_available(tmp_path):
