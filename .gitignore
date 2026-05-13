@@ -22,6 +22,7 @@ tmp/
 temp_vision_images/
 hermes-*/*
 examples/
+!deepparser/examples/
 tests/quick_test_dataset.jsonl
 tests/sample_dataset.jsonl
 run_datagen_kimik2-thinking.sh
@@ -70,3 +71,12 @@ mini-swe-agent/
 result
 website/static/api/skills-index.json
 models-dev-upstream/
+dist/
+build/
+*.egg-info/
+
+# Benchmark — raw outputs are gitignored; scored results are committed manually
+benchmark/docs/*
+!benchmark/docs/.gitkeep
+benchmark/results/*.jsonl
+benchmark/results/.gitkeep
